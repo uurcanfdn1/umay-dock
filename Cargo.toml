@@ -1,0 +1,51 @@
+[package]
+name = "umay-dock"
+version = "0.2.40"
+edition = "2021"
+
+[lib]
+name = "kenar_tray_observer"
+path = "src/tray_observer.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_UI_Controls_Dialogs", "Win32_Storage_FileSystem", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Shutdown", "Win32_Networking_WinHttp", "Win32_System_Registry", "Win32_Security", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Accessibility", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_Graphics_Dwm", "Win32_Storage_Packaging_Appx", "Win32_UI_Shell_Common"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
+eframe_029 = { package = "eframe", version = "0.29", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+global-hotkey = "0.10.0"
+global_hotkey_06 = { package = "global-hotkey", version = "0.6" }
+arboard = { version = "3.7.0", default-features = false }
+meval = "0.2.0"
+walkdir = "2.5.1"
+urlencoding = "2.1.3"
+open = "5"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+rfd = { version = "0.18", default-features = false }
+uiautomation = { version = "0.25.3", default-features = false, features = ["input"] }
+xcap = "0.0.14"
+chrono = "0.4"
+dirs = "5.0"
+ab_glyph = "0.2"
+epaint_default_fonts_029 = { package = "epaint_default_fonts", version = "0.29" }
+raw-window-handle = "0.6"
+windows_sys059 = { package = "windows-sys", version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows_058 = { package = "windows", version = "0.58", features = ["Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
+velopack = "=1.2.161"
+windows-core = "0.62"
+windows-numerics = "0.3"
+windows = { version = "0.62", features = ["Win32_UI_Accessibility", "Networking_Connectivity", "Devices_Radios", "Media_Control", "Win32_Graphics_Imaging", "Win32_Graphics_Gdi", "Win32_Media_Audio_Endpoints", "Win32_UI_Shell_PropertiesSystem", "Foundation", "ApplicationModel_DataTransfer", "Storage_Streams", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Controls", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Graphics", "Graphics_Imaging", "System", "UI_Composition_Desktop", "UI_Notifications_Management", "Win32_Graphics_Direct2D_Common", "Win32_System_WinRT_Composition", "Win32_System_WinRT_Graphics_Direct2D"] }
+
+[dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_StationsAndDesktops"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
