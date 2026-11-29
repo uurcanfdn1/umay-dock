@@ -121,8 +121,10 @@ struct TrayGrid {
     pad: f32,
 }
 impl TrayGrid {
-    fn new(count: usize, width: f32, height: f32) -> Self {
-        let cols = count.saturating_sub(1).isqrt() + 1;
+    fn new(count: usize, width: f32, height: f32, max_columns: usize) -> Self {
+        // The setting is the maximum number of icons per row. Fill that row
+        // before wrapping instead of ignoring larger values via sqrt(count).
+        let cols = count.max(1).min(max_columns.clamp(2, 12));
         let rows = count.div_ceil(cols);
         let preferred_width = cols as f32 * TRAY_CELL + 2. * TRAY_PAD;
         let preferred_height = rows as f32 * TRAY_CELL + 2. * TRAY_PAD;
@@ -190,14 +192,14 @@ mod tray_tests {
 
     #[test]
     fn tray_ends_after_the_last_row_and_only_populated_cells_are_clickable() {
-        let grid = TrayGrid::new(12, 500., 500.);
+        let grid = TrayGrid::new(12, 500., 500., 4);
         assert_eq!(grid.size(), (140., 108.));
         assert_eq!(grid.hit(22., 22.), Some(0));
         assert_eq!(grid.hit(118., 86.), Some(11));
         assert_eq!(grid.hit(118., 102.), None);
         assert_eq!(grid.hit(5., 22.), None);
 
-        let partial = TrayGrid::new(11, 500., 500.);
+        let partial = TrayGrid::new(11, 500., 500., 4);
         assert_eq!(partial.size(), grid.size());
         assert_eq!(partial.hit(86., 86.), Some(10));
         assert_eq!(partial.hit(118., 86.), None);
@@ -205,7 +207,7 @@ mod tray_tests {
 
     #[test]
     fn tray_fits_small_displays_without_losing_items() {
-        let grid = TrayGrid::new(17, 130., 105.);
+        let grid = TrayGrid::new(17, 130., 105., 5);
         let (width, height) = grid.size();
         assert!(width <= 130.);
         assert!((height - 105.).abs() < 0.01);
@@ -222,7 +224,7 @@ mod tray_tests {
     #[test]
     fn configurable_tray_icons_are_centered_and_fit_each_grid_cell() {
         for (count, width, height) in [(8, 500., 500.), (17, 130., 105.)] {
-            let grid = TrayGrid::new(count, width, height);
+            let grid = TrayGrid::new(count, width, height, 12);
             for requested in [12., 16., 20., 24., 28., 300.] {
                 let size = tray_icon_size(requested, grid.cell / TRAY_CELL);
                 let inset = (grid.cell - size) / 2.;
@@ -230,6 +232,23 @@ mod tray_tests {
                 assert!(size <= grid.cell - 4. * grid.cell / TRAY_CELL + 0.001);
             }
         }
+    }
+
+    #[test]
+    fn tray_column_limit_changes_rows_without_losing_hit_targets() {
+        let grid = TrayGrid::new(18, 900., 900., 3);
+        assert_eq!((grid.cols, grid.rows), (3, 6));
+        assert_eq!(grid.size(), (108., 204.));
+        for index in 0..18 {
+            let (x, y) = grid.cell_origin(index);
+            assert_eq!(grid.hit(x + grid.cell / 2., y + grid.cell / 2.), Some(index));
+        }
+        assert_eq!(grid.hit(grid.cell_origin(18).0 + 16., grid.cell_origin(18).1 + 16.), None);
+        let wide = TrayGrid::new(18, 900., 900., 12);
+        assert_eq!((wide.cols, wide.rows), (12, 2));
+        let small = TrayGrid::new(18, 110., 120., 3);
+        assert!(small.size().0 <= 110. && small.size().1 <= 120.);
+        assert!(small.cell > 0.);
     }
 }
 
@@ -380,6 +399,7 @@ struct Entry {
     start_image: std::cell::OnceCell<Option<tray_icons::TrayImage>>,
     tray_image: Option<tray_icons::TrayImage>,
     live_image: Option<tray_icons::TrayImage>,
+    large_app_image: Option<tray_icons::TrayImage>,
     live_revision: u64,
     action: Action,
 }
@@ -458,6 +478,7 @@ impl From<StartEntry> for Entry {
             start_image: Default::default(),
             tray_image: None,
             live_image: None,
+            large_app_image: None,
             live_revision: 0,
             action: Action::Launch(std::mem::take(&mut app.target)),
         }
@@ -739,6 +760,7 @@ unsafe fn visible_tray_items() -> windows::core::Result<Vec<Entry>> {
                     start_image: Default::default(),
                     tray_image: None,
                     live_image: None,
+                    large_app_image: None,
                     live_revision: 0,
                     action: Action::Tray(None),
                 });
@@ -1220,7 +1242,12 @@ impl App {
         let scale = self.panel.scale;
         let width = (monitor.rect.right - monitor.rect.left) as f32 / scale;
         let height = (monitor.rect.bottom - self.panel.origin.y) as f32 / scale;
-        TrayGrid::new(self.panel.tray.len() + 1, width - 8., height - 8.)
+        TrayGrid::new(
+            self.panel.tray.len() + 1,
+            width - 8.,
+            height - 8.,
+            self.config.tray_max_columns,
+        )
     }
 
     fn tray_pin_slots(&self, width: f32) -> (f32, usize) {
@@ -1311,7 +1338,17 @@ impl App {
         color: u32,
     ) {
         if let Some(image) = entry.live_image.as_ref().or(entry.tray_image.as_ref()) {
-            canvas.draw_tray_image(image.bitmap, x, y, size);
+            // The live tray icon can contain status information (syncing,
+            // muted, unread, etc.). Never replace that with the static EXE
+            // logo. Use a higher-resolution app icon only for small legacy
+            // snapshots that do not have a current live notification icon.
+            let target_px = (size * canvas.scale).round().max(1.) as u32;
+            let source = entry.large_app_image.as_ref()
+                .filter(|large| entry.live_image.is_none() && unsafe {
+                    large.width() > image.width() && image.width() < target_px
+                })
+                .unwrap_or(image);
+            canvas.draw_tray_image(source.bitmap, x, y, size);
         } else if !entry.icon.is_null() {
             let image = entry
                 .start_image
@@ -2016,6 +2053,7 @@ impl App {
                     })
                     .map(|index| previous.remove(index));
                 let tray_image = snapshot.fallback_image();
+                let large_app_image = snapshot.large_app_image();
                 let mut old = old;
                 Entry {
                     name: old
@@ -2027,6 +2065,7 @@ impl App {
                     start_image: Default::default(),
                     tray_image,
                     live_image: old.as_mut().and_then(|entry| entry.live_image.take()),
+                    large_app_image: large_app_image.or_else(|| old.as_mut().and_then(|entry| entry.large_app_image.take())),
                     live_revision: old.as_ref().map_or(0, |entry| entry.live_revision),
                     action: Action::Tray(Some(snapshot.target)),
                 }
@@ -2081,6 +2120,7 @@ impl App {
                 continue;
             };
             let live_image = tray_icons::TrayImage::from_icon(visual.icon());
+            let large_app_image = snapshot.large_app_image();
             let tray_image = live_image
                 .is_none()
                 .then(|| snapshot.fallback_image())
@@ -2097,6 +2137,7 @@ impl App {
                 start_image: Default::default(),
                 tray_image,
                 live_image,
+                large_app_image,
                 live_revision: visual.revision,
                 action: Action::Tray(Some(snapshot.target)),
             });
