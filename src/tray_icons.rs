@@ -56,6 +56,33 @@ impl Identity {
 }
 
 impl TrayIcon {
+    /// Request the large application icon separately from the 16px Windows
+    /// notification snapshot. Some apps provide only a tiny tray bitmap even
+    /// though their executable contains a crisp 32px icon.
+    pub unsafe fn large_app_image(&self) -> Option<TrayImage> {
+        if self.path.is_empty() || !Path::new(&self.path).is_file() {
+            return None;
+        }
+        let mut info: SHFILEINFOW = zeroed();
+        let result = SHGetFileInfoW(
+            wide(&self.path).as_ptr(),
+            0,
+            &mut info,
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        let image = if result != 0 {
+            TrayImage::from_icon(info.hIcon)
+        } else {
+            None
+        };
+        if !info.hIcon.is_null() {
+            DestroyIcon(info.hIcon);
+        }
+        // A 16px fallback returned by Windows has no additional detail.
+        image.filter(|image| image.width() >= 24)
+    }
+
     pub unsafe fn fallback_image(&self) -> Option<TrayImage> {
         if let Some(image) = TrayImage::from_png(&self.image) {
             return Some(image);
@@ -94,6 +121,11 @@ impl Drop for TrayImage {
 }
 
 impl TrayImage {
+    pub unsafe fn width(&self) -> u32 {
+        let mut width = 0;
+        if GdipGetImageWidth(self.bitmap.cast(), &mut width) == 0 { width } else { 0 }
+    }
+
     unsafe fn from_png(bytes: &[u8]) -> Option<Self> {
         use windows::core::Interface;
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
