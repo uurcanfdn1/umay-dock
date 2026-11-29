@@ -67,7 +67,8 @@ fn start_folders(config: &Config) -> impl Iterator<Item = StartFolder> {
 }
 const TRAY_CELL: f32 = 32.;
 const TRAY_PAD: f32 = 6.;
-const TRAY_ICON: f32 = 16.;
+pub(super) const TRAY_ICON_MIN: f32 = 12.;
+pub(super) const TRAY_ICON_MAX: f32 = 28.;
 const TRAY_RADIUS: f32 = 12.;
 const MAX_TRAY_PINS: usize = 8;
 
@@ -92,6 +93,10 @@ fn tray_names_match(name: &str, snapshot: &tray_icons::TrayIcon) -> bool {
                         suffix.is_empty() || suffix.starts_with([' ', ':', '·', '-'])
                     })
         })
+}
+
+fn tray_icon_size(configured: f32, fit: f32) -> f32 {
+    configured.clamp(TRAY_ICON_MIN, TRAY_ICON_MAX) * fit
 }
 
 const TRAY_READ_MARKER: &str = "Kenar.TransparentTrayRead";
@@ -213,6 +218,18 @@ mod tray_tests {
         }
         let (x, y) = grid.cell_origin(17);
         assert_eq!(grid.hit(x + grid.cell / 2., y + grid.cell / 2.), None);
+    }
+    #[test]
+    fn configurable_tray_icons_are_centered_and_fit_each_grid_cell() {
+        for (count, width, height) in [(8, 500., 500.), (17, 130., 105.)] {
+            let grid = TrayGrid::new(count, width, height);
+            for requested in [12., 16., 20., 24., 28., 300.] {
+                let size = tray_icon_size(requested, grid.cell / TRAY_CELL);
+                let inset = (grid.cell - size) / 2.;
+                assert!(inset >= 0., "tray icons must not overlap adjacent cells");
+                assert!(size <= grid.cell - 4. * grid.cell / TRAY_CELL + 0.001);
+            }
+        }
     }
 }
 
@@ -3150,7 +3167,7 @@ impl App {
         )
         .with_press(self.control_press(panel.hwnd));
         let fit = grid.cell / TRAY_CELL;
-        let icon_size = TRAY_ICON * fit;
+        let icon_size = tray_icon_size(self.config.tray_icon_size, fit);
         let inset = (grid.cell - icon_size) / 2.;
         let radius = self.config.panel_radius(TRAY_RADIUS) * fit;
         let fg = theme::foreground(self.config.top_color);

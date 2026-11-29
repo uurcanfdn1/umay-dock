@@ -289,6 +289,13 @@ const INDEX: &[Setting] = &[
     ),
     entry(
         PANELS,
+        "Sistem tepsisi simge boyutu",
+        "okla açılan tepsi ikon boyutu büyüt küçült",
+        555.,
+        46.,
+    ),
+    entry(
+        PANELS,
         "Ses paneli saydamlığı",
         "karıştırıcı mixer buzlu cam blur",
         364.,
@@ -431,6 +438,7 @@ mod tests {
         assert!(config.clock_options.show_date && config.clock_options.media_indicator);
         assert_eq!(search("saniyeleri göster")[0].page, CLOCK);
         assert_eq!(search("tepsi saydamlığı")[0].page, PANELS);
+        assert_eq!(search("tepsi simge boyutu")[0].page, PANELS);
         assert_eq!(search("vurgu rengi")[0].page, APPEARANCE);
         let restored: Config = serde_json::from_str(
             r#"{"settings_theme":"dark","clock_options":{"show_seconds":true},"start_frequent":false}"#,
@@ -460,6 +468,17 @@ mod tests {
         assert_eq!(sharp.panel_radius(20.), 0.);
         assert_eq!(sharp.dock_radius(150., 60.), 0.);
     }
+    #[test]
+    fn tray_icon_size_is_backward_compatible_and_persistent() {
+        let old: Config = serde_json::from_str(r#"{"icon_size":42}"#).unwrap();
+        assert_eq!(old.tray_icon_size, 16.);
+        let mut updated = old;
+        updated.tray_icon_size = 26.;
+        let saved = serde_json::to_string(&updated).unwrap();
+        let restored: Config = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.tray_icon_size, 26.);
+        assert_eq!(restored.icon_size, 42., "Dock icons must stay independent");
+    }
 }
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 
@@ -468,11 +487,13 @@ const TRAY_TRANSPARENCY_SLIDER: i32 = 25;
 const MIXER_TRANSPARENCY_SLIDER: i32 = 26;
 const DOCK_ROUNDNESS_SLIDER: i32 = 27;
 const PANEL_ROUNDNESS_SLIDER: i32 = 28;
+const TRAY_ICON_SIZE_SLIDER: i32 = 29;
 const START_TRANSPARENCY_Y: f32 = 251.;
 const TRAY_TRANSPARENCY_Y: f32 = 328.;
 const MIXER_TRANSPARENCY_Y: f32 = 405.;
 const DOCK_ROUNDNESS_Y: f32 = 478.;
 const PANEL_ROUNDNESS_Y: f32 = 490.;
+const TRAY_ICON_SIZE_Y: f32 = 578.;
 const GIF_CHOICES_Y: f32 = 256.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1730,6 +1751,16 @@ impl App {
                         "%",
                         &ui,
                     );
+                    range(
+                        &c,
+                        TRAY_ICON_SIZE_Y,
+                        "Sistem tepsisi simge boyutu",
+                        self.config.tray_icon_size,
+                        panels::TRAY_ICON_MIN,
+                        panels::TRAY_ICON_MAX,
+                        " px",
+                        &ui,
+                    );
                 }
                 APPEARANCE => self.draw_appearance(&c, &ui),
                 CLOCK => self.draw_clock_settings(&c, &ui),
@@ -2216,6 +2247,7 @@ impl App {
                         (TRAY_TRANSPARENCY_SLIDER, TRAY_TRANSPARENCY_Y),
                         (MIXER_TRANSPARENCY_SLIDER, MIXER_TRANSPARENCY_Y),
                         (PANEL_ROUNDNESS_SLIDER, PANEL_ROUNDNESS_Y),
+                        (TRAY_ICON_SIZE_SLIDER, TRAY_ICON_SIZE_Y),
                     ] {
                         if (y - center).abs() < 15. {
                             self.slider = id;
@@ -2402,6 +2434,10 @@ impl App {
             }
             DOCK_ROUNDNESS_SLIDER => self.config.dock_roundness = (t * 100.).round() as u8,
             PANEL_ROUNDNESS_SLIDER => self.config.panel_roundness = (t * 100.).round() as u8,
+            TRAY_ICON_SIZE_SLIDER => {
+                self.config.tray_icon_size =
+                    (panels::TRAY_ICON_MIN + t * (panels::TRAY_ICON_MAX - panels::TRAY_ICON_MIN)).round()
+            }
             _ => return,
         }
         self.draw_settings();
@@ -2411,7 +2447,7 @@ impl App {
         ) {
             self.draw_panel();
         } else {
-            if self.slider == PANEL_ROUNDNESS_SLIDER {
+            if matches!(self.slider, PANEL_ROUNDNESS_SLIDER | TRAY_ICON_SIZE_SLIDER) {
                 self.draw_panel();
             }
             self.tick(true);
