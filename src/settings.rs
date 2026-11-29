@@ -1827,22 +1827,16 @@ impl App {
                 }
                 taskbar_widgets::PAGE => {
                     button(&c, 245., 112., 160., "Listeyi yenile", false, &ui);
-                    if let Some(name) = self.widgets.active_name().or_else(|| {
-                        self.config
-                            .taskbar_widget
-                            .as_ref()
-                            .map(|selection| selection.name.as_str())
-                    }) {
-                        c.text_line(name, 245., 172., 264., 14., ui.fg, true);
-                        let label = if self.widgets.active_name().is_some() {
-                            "Windows çubuğuna geri al"
-                        } else {
-                            "Kayıtlı seçimi kaldır"
-                        };
-                        button(&c, 527., 162., 224., label, true, &ui);
+                    if !self.config.taskbar_widgets.is_empty() {
+                        c.text_line(
+                            &format!("{} bileşen seçildi ({} bağlı)",
+                                self.config.taskbar_widgets.len(), self.widgets.active_count()),
+                            245., 172., 264., 14., ui.fg, true,
+                        );
+                        button(&c, 527., 162., 224., "Tümünü geri al", true, &ui);
                     } else {
                         c.text(
-                            "Üst çubuğa taşımak için bir bileşen seç.",
+                            "Üst çubuğa taşımak için bir veya daha fazla bileşen seç.",
                             245.,
                             172.,
                             506.,
@@ -1871,7 +1865,10 @@ impl App {
                         .enumerate()
                     {
                         let y = 215. + row as f32 * 46.;
-                        button(&c, 245., y, 506., &widget.name, false, &ui);
+                        let checked = self.widgets.is_attached(widget.hwnd);
+                        button(&c, 245., y, 506.,
+                            &format!("{} {}", if checked { "✓" } else { "+" }, widget.name),
+                            checked, &ui);
                         if let Some(screen) = self.surfaces.iter().position(|surface| {
                             MonitorFromRect(&surface.monitor.rect, MONITOR_DEFAULTTONULL)
                                 == widget.monitor()
@@ -2353,7 +2350,7 @@ impl App {
                 self.widgets.status = "";
             } else if (162. ..196.).contains(&y)
                 && x >= 527.
-                && (self.widgets.active_name().is_some() || self.config.taskbar_widget.is_some())
+                && !self.config.taskbar_widgets.is_empty()
             {
                 self.clear_taskbar_widget();
             } else if (215. ..215. + 46. * taskbar_widgets::ROWS as f32).contains(&y)
@@ -2412,8 +2409,8 @@ impl App {
         if defaults.autostart != self.config.autostart && !autostart::set(defaults.autostart) {
             defaults.autostart = self.config.autostart;
         }
-        if defaults.taskbar_widget != self.config.taskbar_widget && !self.widgets.detach() {
-            defaults.taskbar_widget = self.config.taskbar_widget.clone();
+        if defaults.taskbar_widgets != self.config.taskbar_widgets && !self.widgets.detach() {
+            defaults.taskbar_widgets = self.config.taskbar_widgets.clone();
         }
         self.config = defaults;
         self.palette.set_enabled(self.config.command_palette_enabled);
