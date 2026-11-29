@@ -42,7 +42,7 @@ jobs:
       - name: Verify Windows regression tests
         shell: pwsh
         run: |
-          cargo +stable-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc
+          cargo +stable-x86_64-pc-windows-msvc test --locked --release --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { throw 'Windows tests failed' }
 
       - name: Compile release executable and DLL
