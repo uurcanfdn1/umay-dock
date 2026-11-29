@@ -315,6 +315,18 @@ fn start_pin_targets() -> Option<Vec<StartPin>> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+// Move an item to the hovered position rather than swapping two indices.
+// Keeping this independent of UI objects makes the persisted ordering safe to
+// test and reuse for both the main grid and folder views.
+fn move_pin<T>(items: &mut Vec<T>, source: usize, target: usize) -> bool {
+    if source >= items.len() || target >= items.len() || source == target {
+        return false;
+    }
+    let item = items.remove(source);
+    items.insert(target, item);
+    true
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Start,
@@ -1038,6 +1050,41 @@ mod start_group_rename_tests {
         assert!(rename.edit.delete(&mut rename.name, true));
         assert_eq!(rename.apply(&mut restored.start_groups), None);
         assert_eq!(restored.start_groups[0].name, "Çalışma araçları");
+    }
+}
+
+#[cfg(test)]
+mod start_pin_reorder_tests {
+    use super::*;
+
+    #[test]
+    fn dragging_a_pin_reorders_without_creating_a_group() {
+        let mut pins = vec!["A", "B", "C", "D"];
+        assert!(move_pin(&mut pins, 0, 2));
+        assert_eq!(pins, ["B", "C", "A", "D"]);
+        assert!(move_pin(&mut pins, 3, 0));
+        assert_eq!(pins, ["D", "B", "C", "A"]);
+        assert!(!move_pin(&mut pins, 2, 2));
+        assert!(!move_pin(&mut pins, 0, 9));
+        assert_eq!(pins, ["D", "B", "C", "A"]);
+    }
+
+    #[test]
+    fn new_pin_order_is_saved_without_losing_groups_or_local_pins() {
+        let mut config = Config::default();
+        config.start_local_pins.push("file-a.lnk".into());
+        config.start_groups.push(StartGroup {
+            name: "Araçlar".into(),
+            members: vec!["group-a".into(), "group-b".into()],
+        });
+        config.start_pin_order = vec!["group-a".into(), "group-b".into(), "file-a.lnk".into()];
+        let saved = serde_json::to_string(&config).unwrap();
+        let restored: Config = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.start_pin_order, config.start_pin_order);
+        assert_eq!(restored.start_local_pins, config.start_local_pins);
+        assert_eq!(restored.start_groups[0].members[0], "group-a");
+        let old: Config = serde_json::from_str("{}").unwrap();
+        assert!(old.start_pin_order.is_empty());
     }
 }
 
@@ -2774,9 +2821,9 @@ impl App {
                 StartTile::Folder { .. } => None,
             });
             floating_icon = dragged;
-            let drop_index = dragged
+            let drop_index = drag
                 .filter(|_| folder.is_none())
-                .and_then(|(drag, _)| self.start_tile_index(drag.cursor.0, drag.cursor.1))
+                .and_then(|drag| self.start_tile_index(drag.cursor.0, drag.cursor.1))
                 .filter(|index| drag.is_some_and(|drag| drag.index != *index));
             if folder.is_some() {
                 if dragged.is_some_and(|(drag, _)| {
@@ -2802,6 +2849,8 @@ impl App {
             );
             if panel.start_kept_open {
                 canvas.text_line("Kısayolu buraya bırak", 410., 84., 145., 11., soft, false);
+            } else if drag.is_some() && pins.len() <= START_PAGE && folder.is_none() {
+                canvas.text_line("Sırala · Shift: grup oluştur", 392., 84., 190., 11., soft, false);
             }
             if pins.len() > START_PAGE {
                 let page = panel.pin_offset / START_PAGE + 1;
@@ -2848,7 +2897,7 @@ impl App {
                 let center = x + START_TILE_WIDTH / 2.;
                 let y = START_GRID_TOP + (i / START_COLUMNS) as f32 * START_TILE_HEIGHT;
                 let drop_target = drop_index == Some(panel.pin_offset + i);
-                let hovered = dragged.is_none()
+                let hovered = drag.is_none()
                     && panel.start_hover == Some(StartHover::Grid(panel.pin_offset + i))
                     && !canvas.pressed(x + 7., y + 1., START_TILE_WIDTH - 14., 82.);
                 if drop_target || hovered {
@@ -4046,7 +4095,15 @@ impl App {
 
     fn start_tiles(&self) -> Vec<StartTile<'_>> {
         let mut tiles = Vec::new();
-        for entry in self.start_pinned_entries() {
+        let mut entries: Vec<_> = self.start_pinned_entries().collect();
+        // Unknown/new Windows pins retain their discovery order after
+        // previously ordered pins, without modifying the Windows Start menu.
+        entries.sort_by_key(|entry| {
+            entry.pin.as_ref().and_then(|(key, _)|
+                self.config.start_pin_order.iter().position(|saved| saved == key)
+            ).unwrap_or(usize::MAX)
+        });
+        for entry in entries {
             let group = entry.pin.as_ref().and_then(|(key, native)| {
                 if let Some(local) = self
                     .config
@@ -4173,6 +4230,7 @@ impl App {
             config.start_hidden_pins.push(key.to_owned());
         }
         config.start_ungrouped.retain(|target| target != key);
+        config.start_pin_order.retain(|target| target != key);
         config.start_groups.retain_mut(|group| {
             group.members.retain(|target| target != key);
             group.members.len() > 1
@@ -4315,15 +4373,66 @@ impl App {
             return;
         }
         if moved {
-            if let Some(folder) = self.panel.start_folder.clone() {
+            if let Some(target) = target.filter(|target| *target != drag.index) {
+                if self.panel.start_folder.is_none()
+                    && GetKeyState(VK_SHIFT as i32) < 0
+                {
+                    // Retain explicit folder creation via Shift + drag.
+                    self.group_start_tiles(drag.index, target);
+                } else {
+                    self.reorder_start_tiles(drag.index, target);
+                }
+            } else if let Some(folder) = self.panel.start_folder.clone() {
                 if Self::start_ungroup_target(x, y) {
                     self.ungroup_start_tile(&folder, drag.index);
                 }
-            } else if let Some(target) = target.filter(|target| *target != drag.index) {
-                self.group_start_tiles(drag.index, target);
             }
         }
         self.draw_panel();
+    }
+
+    fn reorder_start_tiles(&mut self, source: usize, target: usize) {
+        let (folder, tiles) = self.start_grid();
+        if source >= tiles.len() || target >= tiles.len() || source == target {
+            return;
+        }
+        let in_folder = folder.is_some();
+        let mut tile_keys: Vec<Vec<String>> = tiles.iter().map(|tile| match tile {
+            StartTile::App(entry) => entry.pin.as_ref().map(|(key, _)| vec![key.clone()])
+                .unwrap_or_default(),
+            StartTile::Folder { members, .. } => members.iter()
+                .filter_map(|entry| entry.pin.as_ref().map(|(key, _)| key.clone()))
+                .collect(),
+        }).collect();
+        if !move_pin(&mut tile_keys, source, target) {
+            return;
+        }
+        let new_keys: Vec<String> = tile_keys.into_iter().flatten().collect();
+        let mut config = self.config.clone();
+        if in_folder {
+            // Reorder only the folder's members; unrelated pins must not jump.
+            let mut all: Vec<String> = self.start_pinned_entries()
+                .filter_map(|entry| entry.pin.as_ref().map(|(key, _)| key.clone()))
+                .collect();
+            all.sort_by_key(|key| config.start_pin_order.iter()
+                .position(|saved| saved == key).unwrap_or(usize::MAX));
+            let mut replacement = new_keys.iter();
+            for key in &mut all {
+                if new_keys.contains(key) {
+                    if let Some(next) = replacement.next() { *key = next.clone(); }
+                }
+            }
+            config.start_pin_order = all;
+            // Preserve start_groups.members[0]: it is the local folder's
+            // identifier, not its display order. Display order is solely
+            // derived from start_pin_order, including inside folders.
+        } else {
+            config.start_pin_order = new_keys;
+        }
+        if self.save_start_pins(config) {
+            // Refresh the hover index to match the newly arranged visual grid.
+            self.panel.start_hover = Some(StartHover::Grid(target));
+        }
     }
 
     unsafe fn activate_start_tile(&mut self, index: usize) {
