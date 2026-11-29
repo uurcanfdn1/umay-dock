@@ -155,6 +155,8 @@ struct Config {
     start_documents: bool,
     start_frequent: bool,
     start_groups: Vec<panels::StartGroup>,
+    // Independent of Windows' Start pin order; preserved across refreshes.
+    start_pin_order: Vec<String>,
     start_ungrouped: Vec<String>,
     start_local_pins: Vec<String>,
     start_hidden_pins: Vec<String>,
@@ -239,6 +241,7 @@ impl Default for Config {
             start_documents: true,
             start_frequent: true,
             start_groups: Vec::new(),
+            start_pin_order: Vec::new(),
             start_ungrouped: Vec::new(),
             start_local_pins: Vec::new(),
             start_hidden_pins: Vec::new(),
