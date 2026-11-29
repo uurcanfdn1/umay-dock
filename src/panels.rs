@@ -4391,7 +4391,7 @@ impl App {
         self.draw_panel();
     }
 
-    fn reorder_start_tiles(&mut self, source: usize, target: usize) {
+    unsafe fn reorder_start_tiles(&mut self, source: usize, target: usize) {
         let (folder, tiles) = self.start_grid();
         if source >= tiles.len() || target >= tiles.len() || source == target {
             return;
