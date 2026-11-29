@@ -423,7 +423,13 @@ impl Workspace {
             }
             let height =
                 panel_clearance(config.bar_height, s.monitor.scale, prefs.top && s.top_open);
-            let dock_space = if prefs.dock && (s.dock_open || s.dock_reveal.active()) {
+            // Only an always-visible dock reserves monitor work area. A
+            // temporarily revealed dock overlays maximized windows instead.
+            let dock_space = if behavior::dock_reserves_work_area(
+                config.dock_always_visible,
+                prefs.dock,
+                s.dock_open || s.dock_reveal.active(),
+            ) {
                 let width = record.snapshot.monitor.width() as f32 / s.monitor.scale;
                 config
                     .dock_layout(width, dock_items)

@@ -165,7 +165,10 @@ impl App {
         } else {
             workspace::fullscreen_monitor(foreground)
         };
-        let moving = if desktop {
+        // A revealed auto-hidden dock must float above the foreground window,
+        // including while another window is being dragged. Keep the existing
+        // behind-the-dragged-window behavior in always-visible mode.
+        let moving = if desktop || !self.config.dock_always_visible {
             null_mut()
         } else {
             dock::moving_window()
@@ -315,8 +318,15 @@ impl App {
                     .as_ref()
                     .is_some_and(|press| press.hwnd == s.dock);
             let dock = s.dock_gate.update(
-                prefs.dock && !native_tray && !is_fullscreen,
-                self.config.dock_always_visible || desktop || self.installer_appearance.is_some(),
+                behavior::dock_can_show(
+                    prefs.dock,
+                    native_tray,
+                    is_fullscreen,
+                    self.config.dock_always_visible,
+                ),
+                // The auto-hidden mode stays hidden even on the desktop
+                // until the mouse reaches the bottom activation strip.
+                self.config.dock_always_visible || self.installer_appearance.is_some(),
                 over_dock,
                 now,
                 if GetAsyncKeyState(VK_LBUTTON as i32) < 0 {
@@ -327,10 +337,18 @@ impl App {
                 self.config.hide_delay,
             );
             let previous_fill = s.dock_fill.amount(now);
-            let fill =
-                dock && self.config.dock_fill_maximized && maximized_monitors.contains(&monitor);
+            let fill = behavior::dock_maximized_fill(
+                self.config.dock_always_visible,
+                dock,
+                self.config.dock_fill_maximized,
+                maximized_monitors.contains(&monitor),
+            );
             s.dock_fill
-                .set(fill, now, self.config.animations && dock && s.dock_open);
+                .set(
+                    fill,
+                    now,
+                    self.config.dock_always_visible && self.config.animations && dock && s.dock_open,
+                );
             let layer_changed = s.dock_drag_window != moving && dock::set_layer(s.dock, moving);
             if layer_changed {
                 s.dock_drag_window = moving;
@@ -402,6 +420,7 @@ impl App {
                 || dock != s.dock_open
                 || hover != s.hover
                 || dock && IsWindowVisible(s.dock) == 0;
+            let dock_just_opened = dock && !s.dock_open;
             s.top_open = top;
             s.expanded = expanded;
             s.dock_open = dock;
@@ -442,6 +461,19 @@ impl App {
             }
             if redraw_dock && dock {
                 self.draw_dock(i);
+                if dock_just_opened && !self.config.dock_always_visible {
+                    // Re-raise without taking input focus, even above a maximized
+                    // or borderless fullscreen application's topmost window.
+                    SetWindowPos(
+                        self.surfaces[i].dock,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
                 ShowWindow(self.surfaces[i].dock, SW_SHOWNOACTIVATE);
             }
         }

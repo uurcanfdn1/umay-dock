@@ -50,6 +50,38 @@ impl Gate {
         self.visible
     }
 }
+/// In auto-hide mode the dock is an overlay, including over borderless
+/// fullscreen applications. Always-visible mode retains its old fullscreen rule.
+pub fn dock_can_show(enabled: bool, native_tray: bool, fullscreen: bool, always_visible: bool) -> bool {
+    enabled && !native_tray && (!fullscreen || !always_visible)
+}
+
+/// The full-width maximized-window fill applies only to the persistent dock.
+pub fn dock_maximized_fill(always_visible: bool, open: bool, fill_enabled: bool, maximized: bool) -> bool {
+    always_visible && open && fill_enabled && maximized
+}
+
+/// Revealing an auto-hidden dock must not shrink or reposition other windows.
+pub fn dock_reserves_work_area(always_visible: bool, enabled: bool, visible_or_animating: bool) -> bool {
+    always_visible && enabled && visible_or_animating
+}
+
+#[cfg(test)]
+#[test]
+fn auto_hidden_dock_is_compact_overlay_and_keeps_the_activation_strip() {
+    assert!(dock_can_show(true, false, true, false));
+    assert!(!dock_can_show(true, false, true, true));
+    assert!(!dock_can_show(true, true, false, false));
+    assert!(!dock_maximized_fill(false, true, true, true));
+    assert!(!dock_reserves_work_area(false, true, true));
+    assert!(dock_maximized_fill(true, true, true, true));
+    assert!(dock_reserves_work_area(true, true, true));
+    let mut gate = Gate::default();
+    assert!(!gate.update(true, false, false, 0, 60, 360));
+    assert!(!gate.update(true, false, true, 10, 60, 360));
+    assert!(gate.update(true, false, true, 71, 60, 360));
+}
+
 pub struct DockLayout {
     pub width: f32,
     pub height: f32,
