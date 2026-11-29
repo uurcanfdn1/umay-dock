@@ -121,6 +121,7 @@ struct Config {
     weather_city: Option<weather::City>,
     icon_size: f32,
     tray_icon_size: f32,
+    tray_max_columns: usize,
     icon_gap: f32,
     dock_padding: f32,
     dock_height: f32,
@@ -203,6 +204,7 @@ impl Default for Config {
             weather_city: None,
             icon_size: 34.,
             tray_icon_size: 16.,
+            tray_max_columns: 5,
             icon_gap: 21.,
             dock_padding: 33.,
             dock_height: 61.,
@@ -309,6 +311,7 @@ impl Config {
         c.dock_bottom_offset = c.dock_bottom_offset.clamp(0., 96.);
         c.icon_size = c.icon_size.clamp(24., 64.);
         c.tray_icon_size = c.tray_icon_size.clamp(12., 28.);
+        c.tray_max_columns = c.tray_max_columns.clamp(2, 12);
         c.icon_gap = c.icon_gap.clamp(4., 24.);
         c.dock_padding = c.dock_padding.clamp(12., 80.);
         c.dock_height = c.dock_height.clamp(56., 130.);
