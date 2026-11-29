@@ -296,6 +296,13 @@ const INDEX: &[Setting] = &[
     ),
     entry(
         PANELS,
+        "Bir satırda en fazla ikon",
+        "sistem tepsisi yan yana ikon sütun sayısı maksimum grid",
+        611.,
+        45.,
+    ),
+    entry(
+        PANELS,
         "Ses paneli saydamlığı",
         "karıştırıcı mixer buzlu cam blur",
         364.,
@@ -439,6 +446,7 @@ mod tests {
         assert_eq!(search("saniyeleri göster")[0].page, CLOCK);
         assert_eq!(search("tepsi saydamlığı")[0].page, PANELS);
         assert_eq!(search("tepsi simge boyutu")[0].page, PANELS);
+        assert_eq!(search("satırda en fazla ikon")[0].page, PANELS);
         assert_eq!(search("vurgu rengi")[0].page, APPEARANCE);
         let restored: Config = serde_json::from_str(
             r#"{"settings_theme":"dark","clock_options":{"show_seconds":true},"start_frequent":false}"#,
@@ -472,11 +480,14 @@ mod tests {
     fn tray_icon_size_is_backward_compatible_and_persistent() {
         let old: Config = serde_json::from_str(r#"{"icon_size":42}"#).unwrap();
         assert_eq!(old.tray_icon_size, 16.);
+        assert_eq!(old.tray_max_columns, 5);
         let mut updated = old;
         updated.tray_icon_size = 26.;
+        updated.tray_max_columns = 7;
         let saved = serde_json::to_string(&updated).unwrap();
         let restored: Config = serde_json::from_str(&saved).unwrap();
         assert_eq!(restored.tray_icon_size, 26.);
+        assert_eq!(restored.tray_max_columns, 7);
         assert_eq!(restored.icon_size, 42., "Dock icons must stay independent");
     }
 }
@@ -488,12 +499,14 @@ const MIXER_TRANSPARENCY_SLIDER: i32 = 26;
 const DOCK_ROUNDNESS_SLIDER: i32 = 27;
 const PANEL_ROUNDNESS_SLIDER: i32 = 28;
 const TRAY_ICON_SIZE_SLIDER: i32 = 29;
+const TRAY_COLUMNS_SLIDER: i32 = 30;
 const START_TRANSPARENCY_Y: f32 = 251.;
 const TRAY_TRANSPARENCY_Y: f32 = 328.;
 const MIXER_TRANSPARENCY_Y: f32 = 405.;
 const DOCK_ROUNDNESS_Y: f32 = 478.;
 const PANEL_ROUNDNESS_Y: f32 = 490.;
 const TRAY_ICON_SIZE_Y: f32 = 578.;
+const TRAY_COLUMNS_Y: f32 = 632.;
 const GIF_CHOICES_Y: f32 = 256.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1761,6 +1774,16 @@ impl App {
                         " px",
                         &ui,
                     );
+                    range(
+                        &c,
+                        TRAY_COLUMNS_Y,
+                        "Bir satırda en fazla ikon",
+                        self.config.tray_max_columns as f32,
+                        2.,
+                        12.,
+                        " adet",
+                        &ui,
+                    );
                 }
                 APPEARANCE => self.draw_appearance(&c, &ui),
                 CLOCK => self.draw_clock_settings(&c, &ui),
@@ -2248,6 +2271,7 @@ impl App {
                         (MIXER_TRANSPARENCY_SLIDER, MIXER_TRANSPARENCY_Y),
                         (PANEL_ROUNDNESS_SLIDER, PANEL_ROUNDNESS_Y),
                         (TRAY_ICON_SIZE_SLIDER, TRAY_ICON_SIZE_Y),
+                        (TRAY_COLUMNS_SLIDER, TRAY_COLUMNS_Y),
                     ] {
                         if (y - center).abs() < 15. {
                             self.slider = id;
@@ -2438,6 +2462,7 @@ impl App {
                 self.config.tray_icon_size =
                     (panels::TRAY_ICON_MIN + t * (panels::TRAY_ICON_MAX - panels::TRAY_ICON_MIN)).round()
             }
+            TRAY_COLUMNS_SLIDER => self.config.tray_max_columns = (2. + t * 10.).round() as usize,
             _ => return,
         }
         self.draw_settings();
@@ -2447,7 +2472,7 @@ impl App {
         ) {
             self.draw_panel();
         } else {
-            if matches!(self.slider, PANEL_ROUNDNESS_SLIDER | TRAY_ICON_SIZE_SLIDER) {
+            if matches!(self.slider, PANEL_ROUNDNESS_SLIDER | TRAY_ICON_SIZE_SLIDER | TRAY_COLUMNS_SLIDER) {
                 self.draw_panel();
             }
             self.tick(true);
