@@ -20,3 +20,6 @@ WinSS 0.7.4'ün alan, pencere, monitör, tüm masaüstü yakalama ve resim düze
 
 WinSS özel olarak UmayDock'un yönettiği yardımcı süreçlerde çalışır. UmayDock kapanırken Windows iş grubu kapatılır ve yakalama alt süreçleri sonlandırılır. Ekran görüntüsü ayarları WinSS'nin önceki `%APPDATA%\win_ss_gui\config.json` dosyasında kalır; önceki kişisel kısayollar ve kayıt klasörü tercihleri korunur. WinSS için ayrıca bir otomatik başlangıç kaydı oluşturulmaz.
 
+## v0.2.41 — otomatik gizlenen Dock davranışı
+
+Alt Dock **sürekli göster** modu kapalı olduğunda fare ekranın alt kenarına gelene kadar gizli kalır. Açıldığında görev çubuğu çalışma alanından yer ayırmadan, büyütülmüş veya tam ekran pencerelerin üzerine yüzen, köşeleri yuvarlatılmış **kompakt** Dock olarak açılır. Büyütülmüş pencerenin genişliği değiştirilmez. Alt Dock **sürekli göster** modu açıkken önceki tam genişlik, konumlandırma ve pencere davranışı korunur.
