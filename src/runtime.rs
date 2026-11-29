@@ -318,12 +318,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|press| press.hwnd == s.dock);
             let dock = s.dock_gate.update(
-                behavior::dock_can_show(
-                    prefs.dock,
-                    native_tray,
-                    is_fullscreen,
-                    self.config.dock_always_visible,
-                ),
+                behavior::dock_can_show(prefs.dock, native_tray, is_fullscreen),
                 // The auto-hidden mode stays hidden even on the desktop
                 // until the mouse reaches the bottom activation strip.
                 self.config.dock_always_visible || self.installer_appearance.is_some(),
@@ -462,8 +457,8 @@ impl App {
             if redraw_dock && dock {
                 self.draw_dock(i);
                 if dock_just_opened && !self.config.dock_always_visible {
-                    // Re-raise without taking input focus, even above a maximized
-                    // or borderless fullscreen application's topmost window.
+                    // Re-raise without taking input focus above normal/maximized
+                    // windows. Fullscreen games are blocked by dock_can_show.
                     SetWindowPos(
                         self.surfaces[i].dock,
                         HWND_TOPMOST,

@@ -50,10 +50,10 @@ impl Gate {
         self.visible
     }
 }
-/// In auto-hide mode the dock is an overlay, including over borderless
-/// fullscreen applications. Always-visible mode retains its old fullscreen rule.
-pub fn dock_can_show(enabled: bool, native_tray: bool, fullscreen: bool, always_visible: bool) -> bool {
-    enabled && !native_tray && (!fullscreen || !always_visible)
+/// Never reveal the dock over an exclusive or borderless fullscreen window.
+/// In particular, hovering the bottom activation strip must not interrupt games.
+pub fn dock_can_show(enabled: bool, native_tray: bool, fullscreen: bool) -> bool {
+    enabled && !native_tray && !fullscreen
 }
 
 /// The full-width maximized-window fill applies only to the persistent dock.
@@ -69,9 +69,9 @@ pub fn dock_reserves_work_area(always_visible: bool, enabled: bool, visible_or_a
 #[cfg(test)]
 #[test]
 fn auto_hidden_dock_is_compact_overlay_and_keeps_the_activation_strip() {
-    assert!(dock_can_show(true, false, true, false));
-    assert!(!dock_can_show(true, false, true, true));
-    assert!(!dock_can_show(true, true, false, false));
+    assert!(dock_can_show(true, false, false));
+    assert!(!dock_can_show(true, true, false));
+    assert!(!dock_can_show(false, false, false));
     assert!(!dock_maximized_fill(false, true, true, true));
     assert!(!dock_reserves_work_area(false, true, true));
     assert!(dock_maximized_fill(true, true, true, true));
@@ -80,6 +80,21 @@ fn auto_hidden_dock_is_compact_overlay_and_keeps_the_activation_strip() {
     assert!(!gate.update(true, false, false, 0, 60, 360));
     assert!(!gate.update(true, false, true, 10, 60, 360));
     assert!(gate.update(true, false, true, 71, 60, 360));
+}
+
+#[cfg(test)]
+#[test]
+fn fullscreen_blocks_dock_even_at_bottom_activation_strip() {
+    let mut gate = Gate::default();
+    assert!(!dock_can_show(true, false, true));
+    assert!(!gate.update(dock_can_show(true, false, true), false, true, 100, 0, 360));
+    // A previously open dock must close immediately when a fullscreen game starts.
+    assert!(gate.update(dock_can_show(true, false, false), false, true, 200, 0, 360));
+    assert!(!gate.update(dock_can_show(true, false, true), true, true, 201, 0, 360));
+    // After exiting fullscreen, the regular bottom-edge trigger still works.
+    assert!(gate.update(dock_can_show(true, false, false), false, true, 300, 0, 360));
+    assert!(gate.update(dock_can_show(true, false, false), false, false, 700, 0, 360));
+    assert!(!gate.update(dock_can_show(true, false, false), false, false, 1061, 0, 360));
 }
 
 pub struct DockLayout {

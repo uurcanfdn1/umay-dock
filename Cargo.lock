@@ -3954,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "umay-dock"
-version = "0.2.42"
+version = "0.2.43"
 dependencies = [
  "ab_glyph",
  "arboard",
