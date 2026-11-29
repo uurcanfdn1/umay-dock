@@ -147,7 +147,10 @@ struct Config {
     note_text: String,
     note_style: notes::Style,
     tray_pin_paths: BTreeMap<String, String>,
+    // Older settings files stored just one selected widget.
+    #[serde(skip_serializing)]
     taskbar_widget: Option<taskbar_widgets::Selection>,
+    taskbar_widgets: Vec<taskbar_widgets::Selection>,
     start_downloads: bool,
     start_documents: bool,
     start_frequent: bool,
@@ -231,6 +234,7 @@ impl Default for Config {
             note_style: notes::Style::default(),
             tray_pin_paths: BTreeMap::new(),
             taskbar_widget: None,
+            taskbar_widgets: Vec::new(),
             start_downloads: true,
             start_documents: true,
             start_frequent: true,
@@ -265,6 +269,18 @@ impl Default for Config {
     }
 }
 impl Config {
+    fn migrate_taskbar_widgets(&mut self) {
+        if let Some(legacy) = self.taskbar_widget.take() {
+            if !self.taskbar_widgets.contains(&legacy) {
+                self.taskbar_widgets.insert(0, legacy);
+            }
+        }
+        let mut unique = Vec::new();
+        self.taskbar_widgets.retain(|selection| {
+            if unique.contains(selection) { false } else { unique.push(selection.clone()); true }
+        });
+    }
+
     fn panel_radius(&self, default: f32) -> f32 {
         default * (f32::from(self.panel_roundness.min(100)) / 50.)
     }
@@ -289,6 +305,7 @@ impl Config {
             .ok()
             .and_then(|x| serde_json::from_slice(&x).ok())
             .unwrap_or_default();
+        c.migrate_taskbar_widgets();
         let legacy_panel_transparency = c.legacy_panel_transparency();
         c.start_transparency
             .get_or_insert(legacy_panel_transparency);
