@@ -1,12 +1,8 @@
 name: Build and publish Umay Dock v0.2.40
 
+# Archived v0.2.40 publishing workflow; no new push should publish a legacy version.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "packaging/UmayDock.iss"
-      - ".github/workflows/release-v0.2.40.yml"
 
 permissions:
   contents: write
