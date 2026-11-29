@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((Select-String -Path Cargo.toml -Pattern '^version = "0\.2\.41"$').Count -ne 1) { throw 'Cargo.toml version mismatch' }
+          if ((Select-String -Path Cargo.toml -Pattern '^version = "0\.2\.42"$').Count -ne 1) { throw 'Cargo.toml version mismatch' }
           foreach ($path in @('assets/kenar.ico','assets/kenar.rc','packaging/UmayDock.iss','Cargo.lock')) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required file missing: $path" }
           }
