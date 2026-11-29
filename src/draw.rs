@@ -83,6 +83,45 @@ mod tests {
     }
 
     #[test]
+    fn top_bar_reaches_screen_top_and_both_side_edges_at_fractional_dpi() {
+        unsafe {
+            let mut token = 0;
+            let input = GdiplusStartupInput {
+                GdiplusVersion: 1,
+                ..zeroed()
+            };
+            assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
+            for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+                let width = (320. * scale) as i32;
+                let height = (160. * scale) as i32;
+                for expanded in [false, true] {
+                    let canvas = Canvas::new(width, height, scale);
+                    let outline = if expanded {
+                        top_outline(320., 175., 135., 36., 1., scale)
+                    } else {
+                        top_bar_outline(320., 36., scale)
+                    };
+                    canvas.fill(outline, 0xff18232e);
+                    GdipDeletePath(outline);
+                    GdipFlush(canvas.g, FlushIntentionSync);
+                    for (x, y) in [
+                        (0, 0),
+                        (width / 2, 0),
+                        (width - 1, 0),
+                        (0, (15. * scale) as i32),
+                        (width - 1, (15. * scale) as i32),
+                    ] {
+                        let mut pixel = 0;
+                        assert_eq!(GdipBitmapGetPixel(canvas.image, x, y, &mut pixel), 0);
+                        assert_eq!(pixel, 0xff18232e, "scale {scale}, expanded {expanded}, at ({x}, {y})");
+                    }
+                }
+            }
+            GdiplusShutdown(token);
+        }
+    }
+
+    #[test]
     fn tray_image_preserves_native_pixels_at_fractional_dpi() {
         unsafe {
             let mut token = 0;
@@ -1216,8 +1255,22 @@ pub unsafe fn dock_outline(
     rounded(inset, top, width - 2. * inset, height - inset - top, radius)
 }
 
+/// Bleed the filled rectangle one physical pixel past the screen boundaries.
+/// Otherwise GDI+ antialiasing can leave a thin see-through line at y=0 or x=0.
+pub unsafe fn top_bar_outline(w: f32, bar: f32, scale: f32) -> *mut GpPath {
+    let bleed = 1. / scale;
+    rounded(-bleed, -bleed, w + 2. * bleed, bar + bleed, 0.)
+}
+
 // A single outline prevents the seam/stacked-opacity effect between bar and notch.
-pub unsafe fn top_outline(w: f32, nw: f32, nh: f32, bar: f32, rounding: f32) -> *mut GpPath {
+pub unsafe fn top_outline(
+    w: f32,
+    nw: f32,
+    nh: f32,
+    bar: f32,
+    rounding: f32,
+    scale: f32,
+) -> *mut GpPath {
     let mut p = null_mut();
     GdipCreatePath(FillModeWinding, &mut p);
     let l = (w - nw) / 2.;
@@ -1229,9 +1282,10 @@ pub unsafe fn top_outline(w: f32, nw: f32, nh: f32, bar: f32, rounding: f32) -> 
     let shoulder_x = shoulder * (4. / 18.);
     let shoulder_y = shoulder * (5. / 18.);
     let curve = rad * (7. / 22.);
-    GdipAddPathLine(p, 0., 0., w, 0.);
-    GdipAddPathLine(p, w, 0., w, b);
-    GdipAddPathLine(p, w, b, r + shoulder, b);
+    let bleed = 1. / scale;
+    GdipAddPathLine(p, -bleed, -bleed, w + bleed, -bleed);
+    GdipAddPathLine(p, w + bleed, -bleed, w + bleed, b);
+    GdipAddPathLine(p, w + bleed, b, r + shoulder, b);
     GdipAddPathBezier(
         p,
         r + shoulder,
@@ -1259,7 +1313,7 @@ pub unsafe fn top_outline(w: f32, nw: f32, nh: f32, bar: f32, rounding: f32) -> 
         l - shoulder,
         b,
     );
-    GdipAddPathLine(p, l - shoulder, b, 0., b);
+    GdipAddPathLine(p, l - shoulder, b, -bleed, b);
     GdipClosePathFigure(p);
     p
 }

@@ -2,11 +2,6 @@ name: Build and publish Umay Dock v0.2.41
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "packaging/UmayDock.iss"
-      - ".github/workflows/release-v0.2.41.yml"
 
 permissions:
   contents: write

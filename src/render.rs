@@ -200,9 +200,9 @@ impl App {
             0.
         };
         let path = if expanded_shape {
-            top_outline(w, shape_width, nh, bar, rounding)
+            top_outline(w, shape_width, nh, bar, rounding, dpi)
         } else {
-            rounded(0., 0., w, bar, 0.)
+            top_bar_outline(w, bar, dpi)
         };
         if self.config.top_frosted {
             self.frost.backdrops.sync(

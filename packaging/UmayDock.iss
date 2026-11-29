@@ -1,5 +1,5 @@
 #define MyAppName "Umay Dock"
-#define MyAppVersion "0.2.41"
+#define MyAppVersion "0.2.42"
 #define MyAppExeName "Umay-Dock.exe"
 
 [Setup]
@@ -21,7 +21,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 OutputDir=..\dist
-OutputBaseFilename=Umay-Dock-v0.2.41-Setup
+OutputBaseFilename=Umay-Dock-v0.2.42-Setup
 SetupIconFile=..\assets\kenar.ico
 UninstallDisplayName=Umay Dock
 UninstallDisplayIcon={app}\{#MyAppExeName}

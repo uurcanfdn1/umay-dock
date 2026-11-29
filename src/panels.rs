@@ -2847,10 +2847,28 @@ impl App {
                 fg,
                 false,
             );
-            if panel.start_kept_open {
+            if folder.is_none() && panel.start_drag.is_some() {
+                let hint_x = START_MARGIN + 142.;
+                let hint_width = 296.;
+                canvas.rect(
+                    hint_x,
+                    76.,
+                    hint_width,
+                    29.,
+                    9.,
+                    theme::alpha(pin_color, 48),
+                );
+                canvas.heavy_text_line(
+                    "Shift basılı tutarak grup oluştur",
+                    hint_x + 12.,
+                    82.,
+                    hint_width - 24.,
+                    14.,
+                    fg,
+                    false,
+                );
+            } else if panel.start_kept_open {
                 canvas.text_line("Kısayolu buraya bırak", 410., 84., 145., 11., soft, false);
-            } else if drag.is_some() && pins.len() <= START_PAGE && folder.is_none() {
-                canvas.text_line("Sırala · Shift: grup oluştur", 392., 84., 190., 11., soft, false);
             }
             if pins.len() > START_PAGE {
                 let page = panel.pin_offset / START_PAGE + 1;
@@ -4304,6 +4322,7 @@ impl App {
             cursor: (x, y),
         });
         SetCapture(self.panel.hwnd);
+        self.draw_panel();
         true
     }
 
@@ -4354,7 +4373,7 @@ impl App {
     }
 
     pub unsafe fn cancel_start_drag(&mut self) {
-        if self.panel.start_drag.take().is_some_and(|drag| drag.moved) {
+        if self.panel.start_drag.take().is_some() {
             self.draw_panel();
         }
     }
@@ -4369,6 +4388,7 @@ impl App {
         let target = self.start_tile_index(x, y);
         let moved = drag.moved || (x - drag.x).hypot(y - drag.y) >= 6.;
         if !moved && target == Some(drag.index) {
+            self.draw_panel();
             self.activate_start_tile(drag.index);
             return;
         }
