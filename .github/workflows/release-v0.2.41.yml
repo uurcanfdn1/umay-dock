@@ -101,7 +101,7 @@ jobs:
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{749783A4-725F-4DB0-9EC7-3961FF95E3AA}_is1'
           if (-not (Test-Path -LiteralPath $reg)) { throw 'Windows uninstall registry entry not found' }
           $record = Get-ItemProperty -LiteralPath $reg
-          if ($record.DisplayVersion -ne '0.2.40') { throw 'Incorrect installed version' }
+          if ($record.DisplayVersion -ne '0.2.41') { throw 'Incorrect installed version' }
           $uninstall = Join-Path $installDir 'unins000.exe'
           if (-not (Test-Path -LiteralPath $uninstall)) { throw 'Uninstaller missing' }
           $remove = Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
