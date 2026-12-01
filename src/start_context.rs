@@ -8,6 +8,8 @@ const PAD: f32 = 5.;
 pub(super) enum Action {
     Add(IShellItem),
     Remove(String),
+    RunAsAdministrator(Option<String>),
+    OpenFileLocation(Option<String>),
     Rename(String),
     Ungroup(String),
     ShowTaskbar,
@@ -25,6 +27,7 @@ impl Action {
     pub(super) fn enabled(&self) -> bool {
         match self {
             Self::CloseDockWindows(windows) => !windows.is_empty(),
+            Self::RunAsAdministrator(path) | Self::OpenFileLocation(path) => path.is_some(),
             _ => true,
         }
     }
@@ -33,6 +36,8 @@ impl Action {
         match self {
             Self::Add(_) => ("\u{E718}", "Sabitlenenlere ekle"),
             Self::Remove(_) => ("\u{E77A}", "Sabitlenenlerden kaldır"),
+            Self::RunAsAdministrator(_) => ("\u{E7EF}", "Yönetici olarak çalıştır"),
+            Self::OpenFileLocation(_) => ("\u{E8B7}", "Dosya konumunu aç"),
             Self::Rename(_) => ("\u{E70F}", "Yeniden adlandır"),
             Self::Ungroup(_) => ("\u{E8B7}", "Grubu dağıt"),
             Self::ShowTaskbar => ("\u{E8A7}", "Windows görev çubuğunu göster"),
@@ -218,5 +223,33 @@ mod tests {
         assert_eq!(menu.selected, Some(0));
         menu.move_selection(true);
         assert_eq!(menu.selected, Some(1));
+    }
+
+    #[test]
+    fn unavailable_file_actions_are_visible_but_cannot_be_activated() {
+        let mut menu = Menu::new(
+            vec![
+                Action::RunAsAdministrator(None),
+                Action::OpenFileLocation(None),
+                Action::AddDockPin {
+                    target: "example.exe".into(),
+                    app_id: None,
+                },
+            ],
+            POINT { x: 20, y: 20 },
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1200,
+                bottom: 900,
+            },
+            1.,
+            false,
+        );
+        assert_eq!(menu.hit(50., 18.), None);
+        assert_eq!(menu.hit(50., 54.), None);
+        assert_eq!(menu.hit(50., 90.), Some(2));
+        menu.move_selection(false);
+        assert_eq!(menu.selected, Some(2));
     }
 }

@@ -250,6 +250,14 @@ mod tray_tests {
         assert!(small.size().0 <= 110. && small.size().1 <= 120.);
         assert!(small.cell > 0.);
     }
+
+    #[test]
+    fn start_context_elevates_only_executables_and_shortcuts() {
+        assert!(App::can_run_as_administrator(r"C:\Windows\explorer.EXE"));
+        assert!(App::can_run_as_administrator(r"C:\Users\test\App.LnK"));
+        assert!(!App::can_run_as_administrator(r"C:\Users\test\Website.url"));
+        assert!(!App::can_run_as_administrator(r"shell:AppsFolder\Example.App"));
+    }
 }
 
 struct TrayDrag {
@@ -407,6 +415,7 @@ struct Entry {
     name: String,
     icon: HICON,
     usage_keys: Vec<String>,
+    file_path: Option<String>,
     pin: Option<(String, Option<WindowsFolder>)>,
     start_image: std::cell::OnceCell<Option<tray_icons::TrayImage>>,
     tray_image: Option<tray_icons::TrayImage>,
@@ -469,6 +478,7 @@ struct StartEntry {
     target: StartTarget,
     icon: usize,
     usage_keys: Vec<String>,
+    file_path: Option<String>,
     pin: Option<(String, Option<WindowsFolder>)>,
 }
 impl Drop for StartEntry {
@@ -486,6 +496,7 @@ impl From<StartEntry> for Entry {
             name: std::mem::take(&mut app.name),
             icon: std::mem::take(&mut app.icon) as HICON,
             usage_keys: std::mem::take(&mut app.usage_keys),
+            file_path: app.file_path.take(),
             pin: app.pin.take(),
             start_image: Default::default(),
             tray_image: None,
@@ -530,6 +541,7 @@ unsafe fn shell_entry(item: shell::IShellItem) -> Option<StartEntry> {
         icon: image as usize,
         target: StartTarget(id as usize),
         usage_keys,
+        file_path: path,
         pin: None,
     })
 }
@@ -701,6 +713,9 @@ unsafe fn add_program_shortcuts(
                         .iter_mut()
                         .find(|item| item.name.eq_ignore_ascii_case(&entry.name))
                     {
+                        if existing.file_path.is_none() {
+                            existing.file_path = entry.file_path.clone();
+                        }
                         for key in &entry.usage_keys {
                             if !existing.usage_keys.contains(key) {
                                 existing.usage_keys.push(key.clone());
@@ -768,6 +783,7 @@ unsafe fn visible_tray_items() -> windows::core::Result<Vec<Entry>> {
                     name,
                     icon: null_mut(),
                     usage_keys: Vec::new(),
+                    file_path: None,
                     pin: None,
                     start_image: Default::default(),
                     tray_image: None,
@@ -2108,6 +2124,7 @@ impl App {
                         .map_or(snapshot.name, |entry| std::mem::take(&mut entry.name)),
                     icon: null_mut(),
                     usage_keys: Vec::new(),
+                    file_path: None,
                     pin: None,
                     start_image: Default::default(),
                     tray_image,
@@ -2180,6 +2197,7 @@ impl App {
                 name,
                 icon: null_mut(),
                 usage_keys: Vec::new(),
+                file_path: None,
                 pin: None,
                 start_image: Default::default(),
                 tray_image,
@@ -4561,6 +4579,90 @@ impl App {
         }
     }
 
+    fn start_entry_at(&self, x: f32, y: f32) -> Option<&Entry> {
+        match self.start_hover_at(x, y)? {
+            StartHover::Search(row) => {
+                match *self.panel.search_results().get(self.panel.offset + row)? {
+                    SearchResult::App(entry) | SearchResult::Control(entry) => Some(entry),
+                    _ => None,
+                }
+            }
+            StartHover::Grid(index) => match self.start_grid().1.get(index)? {
+                StartTile::App(entry) => Some(*entry),
+                StartTile::Folder { .. } => None,
+            },
+            StartHover::Recent(index) => self
+                .panel
+                .frequent_apps(&self.config.start_app_usage)
+                .get(index)
+                .copied(),
+            _ => None,
+        }
+    }
+
+    fn start_file_path(entry: &Entry) -> Option<String> {
+        entry
+            .file_path
+            .as_deref()
+            .into_iter()
+            .chain(entry.pin.as_ref().map(|(path, _)| path.as_str()))
+            .find(|path| {
+                let file = std::path::Path::new(path);
+                file.is_absolute() && file.is_file()
+            })
+            .map(str::to_owned)
+    }
+
+    fn can_run_as_administrator(path: &str) -> bool {
+        std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("lnk"))
+    }
+
+    unsafe fn run_start_as_administrator(&mut self, path: &str) {
+        if !std::path::Path::new(path).is_file() || !Self::can_run_as_administrator(path) {
+            self.tray_shortcut_error("Bu uygulama yönetici olarak başlatılamıyor. Kısayol veya EXE dosyası bulunamadı.");
+            return;
+        }
+        if !self.panel.start_kept_open {
+            self.close_panel();
+        }
+        let result = ShellExecuteW(
+            self.controller,
+            wide("runas").as_ptr(),
+            wide(path).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+        if result as isize <= 32 && std::io::Error::last_os_error().raw_os_error() != Some(1223) {
+            self.tray_shortcut_error("Yönetici olarak başlatılamadı. Windows işlemi reddetmiş olabilir.");
+        }
+    }
+
+    unsafe fn reveal_start_file(&mut self, path: &str) {
+        let file = std::path::Path::new(path);
+        if !file.is_absolute() || !file.is_file() {
+            self.tray_shortcut_error("Uygulamanın dosya konumu artık bulunamıyor.");
+            return;
+        }
+        if !self.panel.start_kept_open {
+            self.close_panel();
+        }
+        let parameters = format!("/select,\"{path}\"");
+        if ShellExecuteW(
+            self.controller,
+            wide("open").as_ptr(),
+            wide("explorer.exe").as_ptr(),
+            wide(&parameters).as_ptr(),
+            null(),
+            SW_SHOWNORMAL,
+        ) as isize <= 32
+        {
+            self.tray_shortcut_error("Dosya Gezgini açılamadı.");
+        }
+    }
+
     unsafe fn open_start_folder(&mut self, folder: StartFolder) {
         let id = shell::SHGetKnownFolderItem::<shell::IShellItem>(
             &folder.id,
@@ -4637,28 +4739,29 @@ impl App {
                 }
             }
         }
-        let remove = match self.start_hover_at(x, y) {
-            Some(StartHover::Grid(index)) => match self.start_grid().1.get(index) {
-                Some(StartTile::App(entry)) => entry.pin.as_ref().map(|(key, _)| key.clone()),
-                _ => return,
-            },
-            _ => None,
+        let hovered = self.start_hover_at(x, y);
+        let Some(entry) = self.start_entry_at(x, y) else {
+            return;
         };
+        let path = Self::start_file_path(entry);
+        let admin_path = path.as_ref().filter(|path| Self::can_run_as_administrator(path)).cloned();
+        let remove = matches!(hovered, Some(StartHover::Grid(_)))
+            .then(|| entry.pin.as_ref().map(|(key, _)| key.clone()))
+            .flatten();
         let action = if let Some(key) = remove {
             start_context::Action::Remove(key)
         } else {
-            match self.start_command_at(x, y) {
-                Some(StartCommand::Shell(target)) => {
-                    let Ok(item) = shell::SHCreateItemFromIDList::<shell::IShellItem>(target as _)
-                    else {
-                        return;
-                    };
-                    start_context::Action::Add(item)
-                }
-                _ => return,
-            }
+            let Action::Launch(target) = &entry.action else { return };
+            let Ok(item) = shell::SHCreateItemFromIDList::<shell::IShellItem>(target.0 as _)
+            else { return };
+            start_context::Action::Add(item)
         };
-        self.open_start_context(x, y, vec![action, start_context::Action::ShowTaskbar]);
+        self.open_start_context(x, y, vec![
+            start_context::Action::RunAsAdministrator(admin_path),
+            start_context::Action::OpenFileLocation(path),
+            action,
+            start_context::Action::ShowTaskbar,
+        ]);
     }
 
     unsafe fn open_start_context(&mut self, x: f32, y: f32, actions: Vec<start_context::Action>) {
@@ -4885,6 +4988,9 @@ impl App {
         };
         self.close_start_context(true);
         match action {
+            start_context::Action::RunAsAdministrator(Some(path)) => self.run_start_as_administrator(&path),
+            start_context::Action::OpenFileLocation(Some(path)) => self.reveal_start_file(&path),
+            start_context::Action::RunAsAdministrator(None) | start_context::Action::OpenFileLocation(None) => {},
             start_context::Action::Remove(key) => self.remove_start_pin(&key),
             start_context::Action::Add(item) => {
                 self.receive_start_pins(vec![drop_target::DropItem::Shell(item)])

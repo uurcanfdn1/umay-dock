@@ -20,6 +20,15 @@ WinSS 0.7.4'ün alan, pencere, monitör, tüm masaüstü yakalama ve resim düze
 
 WinSS özel olarak UmayDock'un yönettiği yardımcı süreçlerde çalışır. UmayDock kapanırken Windows iş grubu kapatılır ve yakalama alt süreçleri sonlandırılır. Ekran görüntüsü ayarları WinSS'nin önceki `%APPDATA%\win_ss_gui\config.json` dosyasında kalır; önceki kişisel kısayollar ve kayıt klasörü tercihleri korunur. WinSS için ayrıca bir otomatik başlangıç kaydı oluşturulmaz.
 
+## v0.2.44 — Başlat sağ tık menüsünde uygulama işlemleri
+
+**Sabitlenenler** ve **Sık kullanılanlar** alanındaki uygulamaların sağ tık menüsüne
+**Yönetici olarak çalıştır** ve **Dosya konumunu aç** eklendi. İlk seçenek
+Windows'un normal UAC onayını kullanır; ikinci seçenek bilinen EXE veya
+kısayolu Dosya Gezgini'nde seçer. Windows'un gerçek dosya/kısayol yolunu
+sunmadığı sanal/Store uygulamalarında desteklenmeyen işlemler pasif gösterilir.
+Mevcut sabitleme, grup ve program başlatma davranışları değişmedi.
+
 ## v0.2.43 — oyunlarda tam ekran koruması
 
 LoL ve diğer gerçek veya kenarlıksız tam ekran uygulamalar öndeyken,
