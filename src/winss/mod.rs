@@ -673,6 +673,11 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<(), Box<dyn std::error:
         return Ok(());
     }
     let options = eframe_029::NativeOptions {
+        renderer: eframe_029::Renderer::Wgpu,
+        wgpu_options: eframe_029::egui_wgpu::WgpuConfiguration {
+            supported_backends: wgpu_22::Backends::DX12,
+            ..Default::default()
+        },
         viewport,
         centered: true,
         ..Default::default()

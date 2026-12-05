@@ -2736,7 +2736,18 @@ mod launcher {
             .with_visible(false)
             .with_resizable(false)
             .with_title("Umay Dock · Hızlı Komut Paleti");
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(mut setup) =
+            eframe::egui_wgpu::WgpuSetup::without_display_handle()
+        else {
+            unreachable!("Default eframe configuration creates a wgpu instance")
+        };
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
         let options = eframe::NativeOptions {
+            renderer: eframe::Renderer::Wgpu,
+            wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+                wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
+                ..Default::default()
+            },
             viewport,
             ..Default::default()
         };

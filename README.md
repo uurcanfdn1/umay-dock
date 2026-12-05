@@ -20,7 +20,7 @@ WinSS 0.7.4'ün alan, pencere, monitör, tüm masaüstü yakalama ve resim düze
 
 WinSS özel olarak UmayDock'un yönettiği yardımcı süreçlerde çalışır. UmayDock kapanırken Windows iş grubu kapatılır ve yakalama alt süreçleri sonlandırılır. Ekran görüntüsü ayarları WinSS'nin önceki `%APPDATA%\win_ss_gui\config.json` dosyasında kalır; önceki kişisel kısayollar ve kayıt klasörü tercihleri korunur. WinSS için ayrıca bir otomatik başlangıç kaydı oluşturulmaz.
 
-## v0.2.45 — sürüm bilgisi düzeltmesi
+## v0.2.46 — sürüm bilgisi düzeltmesi
 
 Umay Dock EXE dosyasının Windows özelliklerindeki **Dosya sürümü** ve
 **Ürün sürümü** alanları da yayımlanan sürümle eşleşir. Yeni yayın iş akışı,
