@@ -113,14 +113,26 @@ jobs:
           if ($remove.ExitCode -ne 0) { throw "Uninstaller failed: $($remove.ExitCode)" }
           if (Test-Path -LiteralPath $reg) { throw 'Uninstall registry key persisted' }
 
+      - name: Package portable EXE and tray observer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -LiteralPath 'target/release/umay-dock.exe' -Destination 'dist/Umay-Dock.exe' -Force
+          Copy-Item -LiteralPath 'target/release/umay_tray_observer.dll' -Destination 'dist/umay_tray_observer.dll' -Force
+          Compress-Archive -LiteralPath 'dist/Umay-Dock.exe','dist/umay_tray_observer.dll' -DestinationPath 'dist/Umay-Dock-v0.2.47-Portable.zip' -Force
+
       - name: Generate checksum manifest
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $asset = Get-Item -LiteralPath 'dist/Umay-Dock-v0.2.47-Setup.exe'
-          $digest = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$digest  $($asset.Name)" | Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
-          Write-Host "Installer SHA256: $digest"
+          $names = @('Umay-Dock-v0.2.47-Setup.exe', 'Umay-Dock.exe', 'umay_tray_observer.dll', 'Umay-Dock-v0.2.47-Portable.zip')
+          $checksums = foreach ($name in $names) {
+            $asset = Get-Item -LiteralPath (Join-Path 'dist' $name)
+            $digest = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$digest  $($asset.Name)"
+          }
+          $checksums | Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Encoding ascii
+          $checksums | ForEach-Object { Write-Host $_ }
 
       - name: Keep verified installer as workflow artifact
         uses: actions/upload-artifact@v4
@@ -128,6 +140,9 @@ jobs:
           name: Umay-Dock-v0.2.47-Setup
           path: |
             dist/Umay-Dock-v0.2.47-Setup.exe
+            dist/Umay-Dock.exe
+            dist/umay_tray_observer.dll
+            dist/Umay-Dock-v0.2.47-Portable.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -138,5 +153,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release create v0.2.47 'dist/Umay-Dock-v0.2.47-Setup.exe' 'dist/SHA256SUMS.txt' --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'Umay Dock v0.2.47' --notes 'Umay Dock for Windows 10/11 (x64). Includes integrated HÄ±zlÄ± Komut Paleti and WinSS. Run the Setup.exe file to install; subsequent installs update the same application directory and preserve user settings.' --latest
+          $assets = @('dist/Umay-Dock-v0.2.47-Setup.exe', 'dist/Umay-Dock.exe', 'dist/umay_tray_observer.dll', 'dist/Umay-Dock-v0.2.47-Portable.zip', 'dist/SHA256SUMS.txt')
+          $notes = 'Umay Dock for Windows 10/11 (x64), with the new navy U icon, integrated command palette and WinSS. Install with Setup.exe to preserve existing settings. Portable use: extract Umay-Dock-v0.2.47-Portable.zip and keep Umay-Dock.exe together with umay_tray_observer.dll. Source code ZIP/TAR files are available below.'
+          gh release view v0.2.47 --repo "$env:GITHUB_REPOSITORY" --json tagName | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload v0.2.47 @assets --clobber --repo "$env:GITHUB_REPOSITORY"
+            if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed' }
+            gh release edit v0.2.47 --repo "$env:GITHUB_REPOSITORY" --notes $notes --latest
+          } else {
+            gh release create v0.2.47 @assets --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'Umay Dock v0.2.47' --notes $notes --latest
+          }
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
