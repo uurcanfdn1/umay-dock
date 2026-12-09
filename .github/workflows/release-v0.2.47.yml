@@ -33,7 +33,7 @@ jobs:
           if ((Select-String -Path assets/umay-dock.rc -Pattern '^FILEVERSION 0,2,47,0$').Count -ne 1) { throw 'EXE resource FileVersion mismatch' }
           if ((Select-String -Path assets/umay-dock.rc -Pattern '^PRODUCTVERSION 0,2,47,0$').Count -ne 1) { throw 'EXE resource ProductVersion mismatch' }
           if ((Select-String -Path packaging/UmayDock.iss -Pattern '^#define MyAppVersion "0\.2\.47"$').Count -ne 1) { throw 'Setup version mismatch' }
-          foreach ($path in @('assets/umay-dock.ico','assets/umay-dock.rc','packaging/UmayDock.iss','Cargo.lock')) {
+          foreach ($path in @('assets/umay-dock.ico','assets/umay-dock.rc','gnome-exact-reference.png','packaging/UmayDock.iss','Cargo.lock')) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required file missing: $path" }
           }
 
