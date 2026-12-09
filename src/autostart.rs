@@ -18,9 +18,9 @@ pub fn set(on: bool) -> bool {
         ])
         .creation_flags(CREATE_NO_WINDOW);
         if on {
-            cmd.env("KENAR_LOGON_EXE", exe.as_os_str());
+            cmd.env("UMAY_LOGON_EXE", exe.as_os_str());
         } else {
-            cmd.env_remove("KENAR_LOGON_EXE");
+            cmd.env_remove("UMAY_LOGON_EXE");
         }
         cmd.output().is_ok_and(|output| output.status.success())
     });
@@ -50,7 +50,7 @@ unsafe fn legacy_run(exe: Option<&std::path::Path>) -> bool {
     {
         return false;
     }
-    let name = wide("KenarAlpha");
+    let name = wide("UmayDock");
     let result = if let Some(exe) = exe {
         let value = wide(&format!("\"{}\" --background --startup", exe.display()));
         RegSetValueExW(
@@ -64,6 +64,8 @@ unsafe fn legacy_run(exe: Option<&std::path::Path>) -> bool {
     } else {
         RegDeleteValueW(key, name.as_ptr())
     };
+    let legacy = RegDeleteValueW(key, wide("KenarAlpha").as_ptr());
     RegCloseKey(key);
-    result == ERROR_SUCCESS || exe.is_none() && result == ERROR_FILE_NOT_FOUND
+    (result == ERROR_SUCCESS || exe.is_none() && result == ERROR_FILE_NOT_FOUND)
+        && (legacy == ERROR_SUCCESS || legacy == ERROR_FILE_NOT_FOUND)
 }

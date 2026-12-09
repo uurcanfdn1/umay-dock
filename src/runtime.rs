@@ -65,6 +65,7 @@ mod clock_tests {
 
 impl App {
     pub unsafe fn tick(&mut self, force: bool) {
+        self.keep_win_start_hook_alive();
         self.poll_start();
         if self.weather.poll_search()
             && matches!(self.panel.open, Some((_, panels::Kind::WeatherCity)))
@@ -173,7 +174,15 @@ impl App {
         } else {
             dock::moving_window()
         };
-        let maximized_monitors = running::maximized_monitors();
+        // The maximized fill is only used by a persistent dock. Enumerating
+        // every top-level window at 25 Hz wastes CPU (especially on auto-hide).
+        let maximized_monitors = if self.config.dock_always_visible
+            && self.config.dock_fill_maximized
+        {
+            self.maximized.refresh(now, force).to_vec()
+        } else {
+            Vec::new()
+        };
         if !fullscreen.is_null()
             && self.panel.open.is_some_and(|(i, _)| {
                 MonitorFromRect(&self.surfaces[i].monitor.rect, MONITOR_DEFAULTTONULL) == fullscreen
@@ -324,7 +333,7 @@ impl App {
                 self.config.dock_always_visible || self.installer_appearance.is_some(),
                 over_dock,
                 now,
-                if GetAsyncKeyState(VK_LBUTTON as i32) < 0 {
+                if left_down {
                     0
                 } else {
                     self.config.show_delay
@@ -512,11 +521,13 @@ impl App {
             );
         }
         if animate != self.animation_timer {
-            self.animation_timer = animate;
             if animate {
-                SetTimer(self.controller, 2, 40, None);
+                // Do not mark the timer active if Windows failed to create it:
+                // the next UI tick must be allowed to retry.
+                self.animation_timer = SetTimer(self.controller, 2, 40, None) != 0;
             } else {
                 KillTimer(self.controller, 2);
+                self.animation_timer = false;
             }
         }
         self.schedule_visibility();
@@ -572,11 +583,11 @@ impl App {
                     || s.notch_transition.is_some()
             });
         if active != self.visibility_timer {
-            self.visibility_timer = active;
             if active {
-                SetTimer(self.controller, 3, 15, None);
+                self.visibility_timer = SetTimer(self.controller, 3, 15, None) != 0;
             } else {
                 KillTimer(self.controller, 3);
+                self.visibility_timer = false;
             }
         }
     }

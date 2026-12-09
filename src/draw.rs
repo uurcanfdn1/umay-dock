@@ -525,6 +525,29 @@ impl Canvas {
             scale,
         }
     }
+    // Reuse a canvas's backing DIB and GDI+ context between settings frames.
+    // The DPI transform stays unchanged, so clearing does not need to reset it.
+    pub unsafe fn clear(&self) {
+        GdipGraphicsClear(self.g, 0);
+    }
+
+    // A cached static layer costs one GDI+ blit instead of dozens of large
+    // blended shapes and image-resampling operations on each hover/wheel event.
+    pub unsafe fn draw_canvas(&self, source: &Canvas) {
+        GdipFlush(source.g, FlushIntentionSync);
+        let mut state = 0;
+        GdipSaveGraphics(self.g, &mut state);
+        GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
+        GdipSetPixelOffsetMode(self.g, PixelOffsetModeHalf);
+        GdipDrawImageRect(
+            self.g,
+            source.image.cast(),
+            0., 0.,
+            source.w as f32 / source.scale,
+            source.h as f32 / source.scale,
+        );
+        GdipRestoreGraphics(self.g, state);
+    }
     pub fn with_press(mut self, point: Option<(i32, i32)>) -> Self {
         self.press = point.map(|(x, y)| (x as f32 / self.scale, y as f32 / self.scale));
         self
@@ -757,16 +780,37 @@ impl Canvas {
     }
 
     pub unsafe fn caret_x(&self, query: &str, x: f32, width: f32) -> f32 {
+        self.caret_x_styled(query, x, width, 14., false)
+    }
+    pub unsafe fn caret_x_styled(
+        &self,
+        query: &str,
+        x: f32,
+        width: f32,
+        size: f32,
+        bold: bool,
+    ) -> f32 {
         if query.is_empty() {
             return x + 2.;
         }
         let mut family = null_mut();
-        GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), null_mut(), &mut family);
+        if GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), null_mut(), &mut family) != 0 {
+            return x + 2.;
+        }
         let mut font = null_mut();
-        GdipCreateFont(family, 14., 0, UnitPixel, &mut font);
+        if GdipCreateFont(family, size, if bold { 1 } else { 0 }, UnitPixel, &mut font) != 0 {
+            GdipDeleteFontFamily(family);
+            return x + 2.;
+        }
         let mut measured = RectF::default();
         let text = wide(query);
-        GdipMeasureString(
+        let mut format = null_mut();
+        GdipCreateStringFormat(
+            StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces,
+            0,
+            &mut format,
+        );
+        let measured_ok = GdipMeasureString(
             self.g,
             text.as_ptr(),
             (text.len() - 1) as i32,
@@ -775,16 +819,27 @@ impl Canvas {
                 X: 0.,
                 Y: 0.,
                 Width: 8192.,
-                Height: 30.,
+                Height: size * 2.2,
             },
-            null(),
+            format,
             &mut measured,
             null_mut(),
             null_mut(),
-        );
+        ) == 0;
+        if !format.is_null() {
+            GdipDeleteStringFormat(format);
+        }
         GdipDeleteFont(font);
         GdipDeleteFontFamily(family);
-        x + measured.Width.clamp(2., width)
+        // MeasureString deliberately adds roughly 1/6 em of overhang space
+        // on BOTH sides. That padding is not a typed character, and leaving
+        // it in the result places the caret visibly beyond the last glyph.
+        let advance = if measured_ok {
+            measured.Width - size / 3.
+        } else {
+            2.
+        };
+        x + advance.clamp(2., width)
     }
 
     pub unsafe fn text_line(
@@ -1144,6 +1199,67 @@ impl Canvas {
         GdipDrawImageRect(self.g, art.bitmap as _, x, y, size, size);
         GdipRestoreGraphics(self.g, state);
         GdipDeletePath(clip);
+    }
+    /// Draw a cropped region of an embedded image in a rounded destination.
+    /// This keeps the settings artwork independent of external asset files.
+    pub unsafe fn artwork_crop(
+        &self,
+        art: &Artwork,
+        x: f32, y: f32, width: f32, height: f32,
+        sx: f32, sy: f32, sw: f32, sh: f32,
+        radius: f32,
+    ) {
+        let mut state = 0;
+        GdipSaveGraphics(self.g, &mut state);
+        let clip = rounded(x, y, width, height, radius);
+        GdipSetClipPath(self.g, clip, CombineModeIntersect);
+        GdipSetInterpolationMode(self.g, InterpolationModeHighQualityBicubic);
+        GdipSetPixelOffsetMode(self.g, PixelOffsetModeHalf);
+        GdipDrawImageRectRect(
+            self.g,
+            art.bitmap.cast(),
+            x, y, width, height,
+            sx, sy, sw, sh,
+            UnitPixel,
+            null_mut(),
+            0,
+            null_mut(),
+        );
+        GdipRestoreGraphics(self.g, state);
+        GdipDeletePath(clip);
+    }
+    // Gallery thumbnails are pre-sized once. A cheap 1:1 image draw avoids
+    // re-cropping and bicubic-resampling the original large sprite on every
+    // wheel event (the settings window repaints synchronously).
+    pub unsafe fn artwork_tile(&self, art: &Artwork, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+        let mut state = 0;
+        GdipSaveGraphics(self.g, &mut state);
+        let clip = rounded(x, y, w, h, radius);
+        GdipSetClipPath(self.g, clip, CombineModeIntersect);
+        GdipSetInterpolationMode(self.g, InterpolationModeBilinear);
+        GdipDrawImageRect(self.g, art.bitmap.cast(), x, y, w, h);
+        GdipRestoreGraphics(self.g, state);
+        GdipDeletePath(clip);
+    }
+    pub unsafe fn artwork_cover(
+        &self, art: &Artwork, x: f32, y: f32, width: f32, height: f32, radius: f32,
+    ) {
+        let (mut wi, mut he) = (0_u32, 0_u32);
+        if GdipGetImageWidth(art.bitmap.cast(), &mut wi) != 0
+            || GdipGetImageHeight(art.bitmap.cast(), &mut he) != 0
+            || wi == 0 || he == 0 || width <= 0. || height <= 0.
+        {
+            return;
+        }
+        let ratio = (width / height).max(0.001);
+        let (sw, sh) = if wi as f32 / he as f32 > ratio {
+            (he as f32 * ratio, he as f32)
+        } else {
+            (wi as f32, wi as f32 / ratio)
+        };
+        self.artwork_crop(art, x, y, width, height,
+            (wi as f32 - sw) * 0.5, (he as f32 - sh) * 0.5,
+            sw, sh, radius);
     }
     pub unsafe fn wave(
         &self,

@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
-$dir = $env:KENAR_IDENTITY_DIRECTORY
-$identity = $env:KENAR_IDENTITY_METADATA | ConvertFrom-Json
-if ($identity.name -notmatch '^Kenar\.NotificationIdentity(?:\.Test\.[a-f0-9]+)?$' -or
+$dir = $env:UMAY_IDENTITY_DIRECTORY
+$identity = $env:UMAY_IDENTITY_METADATA | ConvertFrom-Json
+if ($identity.name -notmatch '^Umay\.NotificationIdentity(?:\.Test\.[a-f0-9]+)?$' -or
     !$identity.publisher) {
-    throw 'Invalid Kenar package identity.'
+    throw 'Invalid Umay Dock package identity.'
 }
 $version = [version]$identity.version
 $registered = Get-AppxPackage -Name $identity.name | Where-Object {
@@ -20,19 +20,19 @@ $here = foreach ($entry in $registered) {
         $entry
     }
 }
-$remove = $env:KENAR_IDENTITY_REMOVE -eq '1'
+$remove = $env:UMAY_IDENTITY_REMOVE -eq '1'
 if ((!$remove -and ($here | Where-Object { $_.Version -ge $version })) -or ($remove -and !$here)) {
     exit
 }
-$parentId = [int]$env:KENAR_IDENTITY_WAIT_PID
+$parentId = [int]$env:UMAY_IDENTITY_WAIT_PID
 if ($parentId) {
     $parent = Get-Process -Id $parentId -ErrorAction SilentlyContinue
-    if ($parent -and !$parent.WaitForExit(15000)) { throw 'Kenar is still using its package identity.' }
+    if ($parent -and !$parent.WaitForExit(15000)) { throw 'Umay Dock is still using its package identity.' }
 }
 if ($remove) {
     foreach ($entry in $here) {
         Remove-AppxPackage -Package $entry.PackageFullName
     }
 } else {
-    Add-AppxPackage -Path (Join-Path $dir 'Kenar.Identity.msix') -ExternalLocation $dir -DeferRegistrationWhenPackagesAreInUse
+    Add-AppxPackage -Path (Join-Path $dir 'Umay.Identity.msix') -ExternalLocation $dir -DeferRegistrationWhenPackagesAreInUse
 }

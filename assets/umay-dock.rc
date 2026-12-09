@@ -1,0 +1,26 @@
+101 ICON "umay-dock.ico"
+1 24 "umay-dock.manifest"
+
+1 VERSIONINFO
+FILEVERSION 0,2,47,0
+PRODUCTVERSION 0,2,47,0
+FILEOS 0x00040004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Umay Dock"
+            VALUE "FileVersion", "0.2.47"
+            VALUE "InternalName", "umay-dock"
+            VALUE "OriginalFilename", "Umay-Dock.exe"
+            VALUE "ProductName", "Umay Dock"
+            VALUE "ProductVersion", "0.2.47"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

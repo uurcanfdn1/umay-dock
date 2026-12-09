@@ -42,7 +42,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Start'
 $before = (Get-ItemProperty -LiteralPath $key -Name Config -ErrorAction SilentlyContinue).Config
-$path = Join-Path ([IO.Path]::GetTempPath()) ('kenar-start-' + [Guid]::NewGuid() + '.json')
+$path = Join-Path ([IO.Path]::GetTempPath()) ('umay-start-' + [Guid]::NewGuid() + '.json')
 try {
     Export-StartLayout -Path $path
     $layout = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json

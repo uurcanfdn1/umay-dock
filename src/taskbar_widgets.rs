@@ -321,8 +321,8 @@ impl Widgets {
         // Some widgets reapply those coordinates when they repaint on hover.
         let host = CreateWindowExW(
             WS_EX_NOACTIVATE,
-            wide("KenarAlphaWindow").as_ptr(),
-            wide("Kenar Taskbar Widget Host").as_ptr(),
+            wide("UmayDockWindow").as_ptr(),
+            wide("Umay Taskbar Widget Host").as_ptr(),
             WS_CHILD | WS_CLIPCHILDREN,
             0,
             0,
@@ -509,6 +509,15 @@ impl App {
             return;
         }
         self.widgets.next_restore = now.saturating_add(2500);
+        // With no saved or attached widgets, only the settings picker needs
+        // the expensive cross-process taskbar child-window enumeration.
+        // Opening the picker explicitly refreshes its candidates.
+        if self.config.taskbar_widgets.is_empty()
+            && self.widgets.attached.is_empty()
+            && (self.page != PAGE || IsWindowVisible(self.settings) == 0)
+        {
+            return;
+        }
         let previous = self.widgets.status;
         self.widgets.refresh();
         let mut changed = false;

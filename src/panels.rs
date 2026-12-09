@@ -11,9 +11,16 @@ const START_WIDTH: f32 = 700.;
 const START_HEIGHT: f32 = 652.;
 const START_MARGIN: f32 = 30.;
 const START_CONTENT: f32 = START_WIDTH - START_MARGIN * 2.;
-const START_KEEP_OPEN_X: f32 = START_WIDTH - START_MARGIN - 40.;
-const START_SEARCH_WIDTH: f32 = START_KEEP_OPEN_X - START_MARGIN - 8.;
+const START_PROFILE_WIDTH: f32 = 175.;
+const START_PROFILE_X: f32 = START_WIDTH - START_MARGIN - START_PROFILE_WIDTH;
+const START_SEARCH_WIDTH: f32 = START_PROFILE_X - START_MARGIN - 8.;
 const START_SEARCH_TEXT_WIDTH: f32 = START_SEARCH_WIDTH - 96.;
+const START_ACCOUNT_MENU_W: f32 = 352.;
+const START_ACCOUNT_MENU_X: f32 = START_WIDTH - START_MARGIN - START_ACCOUNT_MENU_W;
+const START_ACCOUNT_MENU_Y: f32 = 79.;
+const START_ACCOUNT_MENU_H: f32 = 228.;
+const START_ACCOUNT_ACTION_Y: f32 = START_ACCOUNT_MENU_Y + 169.;
+const START_SEARCH_FONT_SIZE: f32 = 16.;
 const START_COLUMNS: usize = 5;
 const START_PIN_ROWS: usize = 3;
 const START_PAGE: usize = START_COLUMNS * START_PIN_ROWS;
@@ -99,7 +106,7 @@ fn tray_icon_size(configured: f32, fit: f32) -> f32 {
     configured.clamp(TRAY_ICON_MIN, TRAY_ICON_MAX) * fit
 }
 
-const TRAY_READ_MARKER: &str = "Kenar.TransparentTrayRead";
+const TRAY_READ_MARKER: &str = "Umay.TransparentTrayRead";
 
 pub unsafe fn restore_taskbar_style(hwnd: HWND) {
     let marker = wide(TRAY_READ_MARKER);
@@ -288,7 +295,7 @@ pub struct StartGroup {
 #[derive(Clone, PartialEq, Eq)]
 enum FolderKey {
     Windows(String),
-    Kenar(String),
+    Umay(String),
 }
 
 enum StartTile<'a> {
@@ -861,7 +868,8 @@ enum StartHover {
     Recent(usize),
     Search(usize),
     SearchBox,
-    KeepOpen,
+    Profile,
+    ProfileSettings,
     Footer,
     Folder(usize),
     WindowsSettings,
@@ -1105,6 +1113,45 @@ mod start_pin_reorder_tests {
 }
 
 #[derive(Default)]
+struct OpeningMousePress {
+    ignore_until_release: bool,
+}
+
+impl OpeningMousePress {
+    fn new(left_held: bool) -> Self {
+        Self {
+            ignore_until_release: left_held,
+        }
+    }
+
+    fn should_check_outside(&mut self, left_held: bool) -> bool {
+        if !left_held {
+            self.ignore_until_release = false;
+            return false;
+        }
+        !self.ignore_until_release
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn opening_start_while_left_mouse_is_held_does_not_close_until_another_click() {
+    let mut press = OpeningMousePress::new(true);
+    assert!(!press.should_check_outside(true));
+    assert!(!press.should_check_outside(true));
+    assert!(!press.should_check_outside(false));
+    assert!(press.should_check_outside(true));
+}
+
+#[cfg(test)]
+#[test]
+fn opening_start_without_mouse_held_allows_the_first_outside_click() {
+    let mut press = OpeningMousePress::new(false);
+    assert!(!press.should_check_outside(false));
+    assert!(press.should_check_outside(true));
+}
+
+#[derive(Default)]
 pub struct Panel {
     key_focus: Option<usize>,
     search_focus: bool,
@@ -1127,7 +1174,10 @@ pub struct Panel {
     start_drag: Option<StartDrag>,
     start_hover: Option<StartHover>,
     tracking_leave: bool,
-    start_kept_open: bool,
+    profile_open: bool,
+    profile: windows_profile::WindowsProfile,
+    profile_rx: Option<mpsc::Receiver<windows_profile::WindowsProfile>>,
+    opening_mouse_press: OpeningMousePress,
     pub start_context_hwnd: HWND,
     start_context: Option<start_context::Menu>,
     start_context_focus: HWND,
@@ -1182,6 +1232,8 @@ impl Panel {
         let mut panel = Self::default();
         panel.hwnd = hwnd;
         panel.tray_tooltip = tray_tooltip;
+        panel.profile = windows_profile::initial();
+        panel.profile_rx = Some(windows_profile::resolve_async());
         panel
     }
     pub fn scale(&self) -> f32 {
@@ -2344,6 +2396,23 @@ impl App {
     }
 
     pub unsafe fn poll_start(&mut self) {
+        // A Microsoft sign-in can appear as MACHINE\username, so the
+        // PrincipalSource lookup runs asynchronously and is polled without
+        // blocking painting, typing or hovering.
+        let account_update = self.panel.profile_rx.as_ref().and_then(|receiver| match receiver.try_recv() {
+            Ok(profile) => Some(Some(profile)),
+            Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(next) = account_update {
+            self.panel.profile_rx = None;
+            if let Some(profile) = next {
+                self.panel.profile = profile;
+                if matches!(self.panel.open, Some((_, Kind::Start))) {
+                    self.draw_panel();
+                }
+            }
+        }
         let apps = collect_start_entries(&mut self.panel.apps_rx, &mut self.panel.apps);
         let controls = collect_start_entries(&mut self.panel.controls_rx, &mut self.panel.controls);
         let pins = self.panel.start_drag.is_none()
@@ -2407,10 +2476,18 @@ impl App {
                 return;
             }
         }
-        if kind == Kind::Start && self.panel.start_kept_open {
-            return;
-        }
-        if GetAsyncKeyState(VK_LBUTTON as i32) >= 0 {
+        let left_held = GetAsyncKeyState(VK_LBUTTON as i32) < 0;
+        if kind == Kind::Start {
+            // A mouse button held before Win opened Start is not a new
+            // outside click. Re-arm only once that original press is released.
+            if !self
+                .panel
+                .opening_mouse_press
+                .should_check_outside(left_held)
+            {
+                return;
+            }
+        } else if !left_held {
             return;
         }
         let mut rect: RECT = zeroed();
@@ -2485,7 +2562,10 @@ impl App {
         self.panel.pin_offset = 0;
         self.panel.start_folder = None;
         self.panel.start_hover = None;
+        self.panel.profile_open = false;
         self.panel.tray_hover = None;
+        self.panel.opening_mouse_press =
+            OpeningMousePress::new(kind == Kind::Start && GetAsyncKeyState(VK_LBUTTON as i32) < 0);
         self.panel.open = Some((monitor, kind));
         let now = self.started.elapsed().as_millis() as u64;
         self.panel.reveal.set(true, now, self.config.animations);
@@ -2579,7 +2659,7 @@ impl App {
         if matches!(self.panel.open, Some((_, Kind::Start))) {
             drop_target::revoke(self.panel.hwnd);
             DragAcceptFiles(self.panel.hwnd, 0);
-            self.panel.start_kept_open = false;
+            self.panel.profile_open = false;
         }
         if matches!(self.panel.open, Some((_, Kind::WeatherCity))) {
             self.weather.reset_search();
@@ -2717,14 +2797,17 @@ impl App {
             },
         );
         if search_focused {
-            panel.query_edit.paint(
+            panel.query_edit.paint_styled(
                 &canvas,
                 &panel.query,
                 73.,
-                36.,
+                35.,
                 START_SEARCH_TEXT_WIDTH,
                 fg,
                 panel.caret_visible,
+                START_SEARCH_FONT_SIZE,
+                true,
+                2., // Keep the caret clear of the last glyph without moving selections.
             );
         }
         canvas.glyph("\u{E721}", 46., 37., 16., soft);
@@ -2732,54 +2815,60 @@ impl App {
             canvas.text_line(
                 "Uygulama, ayar veya dosya ara",
                 73.,
-                35.,
+                34.,
                 START_SEARCH_TEXT_WIDTH,
-                14.,
+                15.,
                 soft,
-                true,
+                false,
             );
         } else {
             canvas.text_line(
                 &panel.query,
                 73.,
-                35.,
+                33.,
                 START_SEARCH_TEXT_WIDTH,
-                14.,
+                START_SEARCH_FONT_SIZE,
                 fg,
-                false,
+                true,
             );
-            canvas.glyph("\u{E711}", START_KEEP_OPEN_X - 33., 38., 13., soft);
+            canvas.glyph("\u{E711}", START_PROFILE_X - 33., 38., 13., soft);
         }
         let pin_color = theme::normalize_accent(self.config.accent);
-        let pin_hovered = panel.start_hover == Some(StartHover::KeepOpen);
+        let profile_hovered = panel.start_hover == Some(StartHover::Profile);
+        let profile_background = if panel.profile_open {
+            theme::alpha(pin_color, 73)
+        } else if profile_hovered {
+            theme::alpha(fg, 35)
+        } else {
+            theme::alpha(fg, 20)
+        };
         canvas.rect(
-            START_KEEP_OPEN_X,
-            23.,
-            40.,
-            44.,
-            12.,
-            if panel.start_kept_open {
-                theme::alpha(pin_color, 42)
-            } else if pin_hovered {
-                hover_fill
-            } else {
-                theme::alpha(fg, 13)
-            },
+            START_PROFILE_X,
+            20.,
+            START_PROFILE_WIDTH,
+            50.,
+            14.,
+            profile_background,
         );
-        canvas.glyph(
-            if panel.start_kept_open {
-                "\u{E77A}"
-            } else {
-                "\u{E718}"
-            },
-            START_KEEP_OPEN_X + 12.,
-            37.,
-            16.,
-            if panel.start_kept_open {
-                pin_color
-            } else {
-                soft
-            },
+        if panel.profile_open {
+            canvas.focus_outline(START_PROFILE_X,20.,START_PROFILE_WIDTH,50.,14.,theme::alpha(pin_color,130));
+        }
+        canvas.circle(
+            START_PROFILE_X + 11., 27., 36.,
+            if panel.profile.connected {theme::alpha(pin_color,230)} else {theme::alpha(fg, 60)},
+        );
+        if panel.profile.connected {
+            canvas.centered_text_line(
+                &panel.profile.initial(), START_PROFILE_X + 11., 35., 36., 18., fg, true
+            );
+            canvas.circle(START_PROFILE_X + 38., 51., 10., 0xff4db56c);
+        } else {
+            canvas.glyph("\u{E77B}", START_PROFILE_X + 19., 36., 20., fg);
+        }
+        canvas.text_line(&panel.profile.name, START_PROFILE_X + 57., 29., 111., 16., fg, true);
+        canvas.text_line(
+            panel.profile.short_status(),
+            START_PROFILE_X + 57., 51., 111., 12., if panel.profile.connected {0xff88d7a4}else{soft}, false
         );
         let mut floating_icon = None;
         if !panel.query.is_empty() {
@@ -2885,8 +2974,6 @@ impl App {
                     fg,
                     false,
                 );
-            } else if panel.start_kept_open {
-                canvas.text_line("Kısayolu buraya bırak", 410., 84., 145., 11., soft, false);
             }
             if pins.len() > START_PAGE {
                 let page = panel.pin_offset / START_PAGE + 1;
@@ -3100,6 +3187,46 @@ impl App {
             let y = (drag.cursor.1 - 26.).clamp(0., START_HEIGHT - 52.);
             canvas.rect(x, y, 52., 52., 11., theme::mix(bg, fg, 0.19));
             self.draw_start_icon(&canvas, entry, x + 6., y + 6., 40., soft);
+        }
+        if panel.profile_open {
+            let (x,y,w,h)=(START_ACCOUNT_MENU_X,START_ACCOUNT_MENU_Y,START_ACCOUNT_MENU_W,START_ACCOUNT_MENU_H);
+            canvas.rect(x+3.,y+5.,w-3.,h-3.,18.,0x68111218);
+            canvas.rect(x,y,w,h,18.,theme::mix(bg,fg,0.17));
+            canvas.focus_outline(x,y,w,h,18.,theme::alpha(fg,64));
+            canvas.heavy_text_line("WINDOWS PROFİLİ",x+18.,y+15.,w-40.,13.,soft,false);
+            canvas.circle(x+20.,y+49.,58.,if panel.profile.connected{pin_color}else{theme::alpha(fg,55)});
+            if panel.profile.connected {
+                canvas.centered_text_line(&panel.profile.initial(),x+20.,y+63.,58.,25.,fg,true);
+                canvas.circle(x+67.,y+92.,13.,0xff4db56c);
+            } else {
+                canvas.glyph("\u{E77B}",x+37.,y+66.,24.,fg);
+            }
+            canvas.heavy_text_line(&panel.profile.name,x+93.,y+57.,w-111.,21.,fg,false);
+            canvas.text_line(panel.profile.subtitle(),x+93.,y+86.,w-111.,14.,
+                if panel.profile.connected {0xff8dd7a4}else{soft},false);
+            canvas.line(x+18.,y+124.,x+w-18.,y+124.,1.,theme::alpha(fg,48));
+            canvas.text_line(
+                if panel.profile.connected {
+                    "Bu cihazda Microsoft hesabın kullanılıyor."
+                } else if panel.profile.verified {
+                    "Bu oturum bir yerel Windows hesabı."
+                } else {
+                    "Windows hesabının türü henüz doğrulanmadı."
+                },
+                x+20.,y+137.,w-40.,13.,soft,false
+            );
+            canvas.rect(x+16.,START_ACCOUNT_ACTION_Y,w-32.,45.,12.,
+                if panel.start_hover == Some(StartHover::ProfileSettings) {
+                    theme::alpha(pin_color,100)
+                } else {
+                    theme::alpha(fg,37)
+                });
+            canvas.glyph("\u{E713}",x+30.,START_ACCOUNT_ACTION_Y+14.,19.,fg);
+            canvas.heavy_text_line(
+                "Windows hesap ayarları",
+                x+65.,START_ACCOUNT_ACTION_Y+13.,w-93.,16.,fg,true
+            );
+            canvas.glyph("\u{E76C}",x+w-40.,START_ACCOUNT_ACTION_Y+15.,15.,fg);
         }
         if let Some(dir) = &self.render_dir {
             canvas.save(&dir.join("panel-start.png"));
@@ -3574,7 +3701,10 @@ impl App {
                 .map(|folder| (folder.x, START_FOLDER_Y, START_FOLDER_WIDTH, 30.)),
         );
         targets.push((START_SETTINGS_X, START_FOLDER_Y, START_FOLDER_WIDTH, 30.));
-        targets.push((START_KEEP_OPEN_X, 23., 40., 44.));
+        targets.push((START_PROFILE_X, 20., START_PROFILE_WIDTH, 50.));
+        if panel.profile_open {
+            targets.push((START_ACCOUNT_MENU_X + 16.,START_ACCOUNT_ACTION_Y,START_ACCOUNT_MENU_W - 32.,45.));
+        }
         targets
     }
 
@@ -3712,10 +3842,19 @@ impl App {
     }
 
     unsafe fn focus_search_at(&mut self, x: f32, origin: f32, width: f32) {
+        let start_search = matches!(self.panel.open, Some((_, Kind::Start)));
         if let Some(frame) = self.panel.frame.borrow().as_ref() {
             self.panel
                 .query_edit
-                .click(&frame.canvas, &self.panel.query, origin, width, x);
+                .click_styled(
+                    &frame.canvas,
+                    &self.panel.query,
+                    origin,
+                    width,
+                    x,
+                    if start_search { START_SEARCH_FONT_SIZE } else { 14. },
+                    start_search,
+                );
         }
         self.focus_panel_search(true);
         SetFocus(self.panel.hwnd);
@@ -3736,7 +3875,7 @@ impl App {
                 StartGroupRename::field_hit(x, y)
             }
             Some((_, Kind::Start)) => {
-                (START_MARGIN..START_KEEP_OPEN_X - 43.).contains(&x) && (23. ..67.).contains(&y)
+                (START_MARGIN..START_PROFILE_X - 43.).contains(&x) && (23. ..67.).contains(&y)
             }
             Some((_, Kind::WeatherCity)) => (18. ..270.).contains(&x) && (43. ..79.).contains(&y),
             _ => false,
@@ -3750,6 +3889,13 @@ impl App {
     pub unsafe fn start_key(&mut self, key: u16) -> bool {
         if !matches!(self.panel.open, Some((_, Kind::Start))) || self.panel.start_drag.is_some() {
             return false;
+        }
+        if key == VK_ESCAPE && self.panel.profile_open {
+            self.panel.profile_open = false;
+            self.panel.key_focus = None;
+            self.focus_panel_search(true);
+            self.draw_panel();
+            return true;
         }
         if key == b'F' as u16 && GetKeyState(VK_CONTROL as i32) < 0 {
             self.focus_panel_search(true);
@@ -3962,13 +4108,29 @@ impl App {
             }
             return;
         }
-        if self.start_hover_at(x, y) == Some(StartHover::KeepOpen) {
-            self.panel.start_kept_open = !self.panel.start_kept_open;
+        if self.panel.profile_open {
+            if self.start_hover_at(x,y) == Some(StartHover::ProfileSettings) {
+                self.close_panel();
+                self.launch("ms-settings:yourinfo");
+                return;
+            }
+            self.panel.profile_open = false;
+            if self.start_hover_at(x,y) == Some(StartHover::SearchBox) {
+                self.focus_search_at(x,73.,START_SEARCH_TEXT_WIDTH);
+                return;
+            }
+            self.focus_panel_search(true);
+            self.draw_panel();
+            return;
+        }
+        if self.start_hover_at(x, y) == Some(StartHover::Profile) {
+            self.panel.profile_open = true;
+            self.focus_panel_search(false);
             self.draw_panel();
             return;
         }
         if self.start_hover_at(x, y) == Some(StartHover::SearchBox) {
-            if x >= START_KEEP_OPEN_X - 43. {
+            if x >= START_PROFILE_X - 43. {
                 self.reset_search_query();
             }
             self.focus_search_at(x, 73., START_SEARCH_TEXT_WIDTH);
@@ -4079,12 +4241,18 @@ impl App {
         if self.panel.start_group_rename.is_some() {
             return StartGroupRename::button_at(x, y);
         }
+        if self.panel.profile_open
+            && (START_ACCOUNT_MENU_X + 12. .. START_ACCOUNT_MENU_X + START_ACCOUNT_MENU_W - 12.).contains(&x)
+            && (START_ACCOUNT_ACTION_Y .. START_ACCOUNT_ACTION_Y + 45.).contains(&y)
+        {
+            return Some(StartHover::ProfileSettings);
+        }
         if !(START_MARGIN..START_WIDTH - START_MARGIN).contains(&x) {
             return None;
         }
-        if (23. ..67.).contains(&y) {
-            return if x >= START_KEEP_OPEN_X {
-                Some(StartHover::KeepOpen)
+        if (20. ..70.).contains(&y) {
+            return if x >= START_PROFILE_X {
+                Some(StartHover::Profile)
             } else if x < START_MARGIN + START_SEARCH_WIDTH {
                 Some(StartHover::SearchBox)
             } else {
@@ -4148,7 +4316,7 @@ impl App {
                     .find(|group| group.members.contains(key))
                 {
                     return Some((
-                        FolderKey::Kenar(local.members.first()?.clone()),
+                        FolderKey::Umay(local.members.first()?.clone()),
                         local.name.as_str(),
                     ));
                 }
@@ -4500,7 +4668,7 @@ impl App {
             };
             (pin.clone(), native.is_some())
         };
-        if let FolderKey::Kenar(id) = folder {
+        if let FolderKey::Umay(id) = folder {
             self.config.start_groups.retain_mut(|group| {
                 if group.members.first() == Some(id) {
                     group.members.retain(|member| member != &pin);
@@ -4537,7 +4705,7 @@ impl App {
                     .filter_map(|entry| entry.pin.as_ref().map(|(key, _)| key.clone()))
                     .collect();
                 let existing = match key {
-                    FolderKey::Kenar(id) => Some(id.clone()),
+                    FolderKey::Umay(id) => Some(id.clone()),
                     _ => None,
                 };
                 (name.to_string(), members, existing)
@@ -4624,9 +4792,7 @@ impl App {
             self.tray_shortcut_error("Bu uygulama yönetici olarak başlatılamıyor. Kısayol veya EXE dosyası bulunamadı.");
             return;
         }
-        if !self.panel.start_kept_open {
-            self.close_panel();
-        }
+        self.close_panel();
         let result = ShellExecuteW(
             self.controller,
             wide("runas").as_ptr(),
@@ -4646,9 +4812,7 @@ impl App {
             self.tray_shortcut_error("Uygulamanın dosya konumu artık bulunamıyor.");
             return;
         }
-        if !self.panel.start_kept_open {
-            self.close_panel();
-        }
+        self.close_panel();
         let parameters = format!("/select,\"{path}\"");
         if ShellExecuteW(
             self.controller,
@@ -4684,9 +4848,7 @@ impl App {
     }
 
     unsafe fn launch_start_target(&mut self, id: usize) {
-        if !self.panel.start_kept_open {
-            self.close_panel();
-        }
+        self.close_panel();
         let mut launch: SHELLEXECUTEINFOW = zeroed();
         launch.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
         launch.fMask = SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI;
@@ -4722,7 +4884,7 @@ impl App {
         if self.panel.query.is_empty() && self.panel.start_folder.is_none() {
             if let Some(index) = self.start_tile_index(x, y) {
                 if let Some(StartTile::Folder {
-                    key: FolderKey::Kenar(key),
+                    key: FolderKey::Umay(key),
                     ..
                 }) = self.start_tiles().get(index)
                 {

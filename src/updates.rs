@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 use velopack::{sources, UpdateCheck, UpdateManager, VelopackApp};
 
-const SOURCE: Option<&str> = option_env!("KENAR_UPDATE_SOURCE");
+const SOURCE: Option<&str> = option_env!("UMAY_UPDATE_SOURCE");
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn notification_path() -> PathBuf {
@@ -99,7 +99,7 @@ impl Updater {
         };
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::Builder::new()
-            .name("kenar-update".to_owned())
+            .name("umay-update".to_owned())
             .spawn(move || {
                 let pending = manager.get_update_pending_restart();
                 let state = match manager.check_for_updates() {

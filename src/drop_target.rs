@@ -291,7 +291,7 @@ mod tests {
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 wide("STATIC").as_ptr(),
-                wide("Kenar drop test").as_ptr(),
+                wide("Umay drop test").as_ptr(),
                 WS_POPUP,
                 0,
                 0,

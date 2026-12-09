@@ -42,7 +42,7 @@ mod tests {
         unsafe {
             OleInitialize(None).unwrap();
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let paths = [root.join("Cargo.toml"), root.join("assets/kenar.ico")]
+            let paths = [root.join("Cargo.toml"), root.join("assets/umay-dock.ico")]
                 .map(|path| path.to_string_lossy().into_owned());
             let data = shell_data(&paths).unwrap();
             assert!(data

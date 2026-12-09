@@ -94,7 +94,7 @@ fn worker<T: Send + 'static>(
 ) -> Option<mpsc::Receiver<Option<T>>> {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()
-        .name("kenar-weather".into())
+        .name("umay-weather".into())
         .spawn(move || {
             let _ = send.send(job());
         })

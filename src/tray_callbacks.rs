@@ -13,7 +13,7 @@ use windows_sys::{core::w, Win32::System::DataExchange::COPYDATASTRUCT};
 
 static CALLBACKS: OnceLock<Mutex<HashMap<Identity, LiveIcon>>> = OnceLock::new();
 static VISUAL_REVISION: AtomicU64 = AtomicU64::new(0);
-const OBSERVER_CLASS: *const u16 = w!("KenarTrayObserver");
+const OBSERVER_CLASS: *const u16 = w!("UmayTrayObserver");
 
 pub fn initialize() {
     CALLBACKS.get_or_init(Default::default);
@@ -114,14 +114,14 @@ impl Observer {
         }
         let app = std::env::current_exe().ok()?;
         let dll = app.with_file_name(concat!(
-            "kenar_tray_observer-",
+            "umay_tray_observer-",
             env!("CARGO_PKG_VERSION"),
             ".dll"
         ));
         let dll = if dll.exists() {
             dll
         } else {
-            app.with_file_name("kenar_tray_observer.dll")
+            app.with_file_name("umay_tray_observer.dll")
         };
         let module = LoadLibraryExW(
             wide(&dll.to_string_lossy()).as_ptr(),
@@ -138,7 +138,7 @@ impl Observer {
             listener: null_mut(),
             thread: None,
         };
-        let callback = GetProcAddress(module, c"kenar_observe_tray".as_ptr().cast())?;
+        let callback = GetProcAddress(module, c"umay_observe_tray".as_ptr().cast())?;
         let (tx, rx) = mpsc::sync_channel(0);
         CALLBACKS.get_or_init(Default::default).lock().ok()?.clear();
         VISUAL_REVISION.fetch_add(1, Ordering::Release);

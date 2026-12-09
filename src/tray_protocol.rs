@@ -1,6 +1,6 @@
 use windows_sys::{core::w, Win32::UI::Shell::*};
 
-pub const OBSERVER_PROPERTY: *const u16 = w!("Kenar.TrayObserver");
+pub const OBSERVER_PROPERTY: *const u16 = w!("Umay.TrayObserver");
 pub const REGISTRATION: usize = 0x4b54_5241;
 pub const NO_STATE: u32 = u32::MAX;
 

@@ -1,4 +1,4 @@
-//! Compositor-backed glass clipped to Kenar's drawn outlines.
+//! Compositor-backed glass clipped to Umay Dock's drawn outlines.
 use super::*;
 use std::{cell::RefCell, collections::HashMap};
 use windows::{
@@ -151,7 +151,7 @@ impl Layer {
     unsafe fn new(renderer: &Renderer) -> Result<Self> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            wide("KenarAlphaWindow").as_ptr(),
+            wide("UmayDockWindow").as_ptr(),
             wide("Umay Dock · Buzlu cam").as_ptr(),
             WS_POPUP,
             0,

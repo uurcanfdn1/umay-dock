@@ -1,6 +1,9 @@
 #define MyAppName "Umay Dock"
-#define MyAppVersion "0.2.46"
+#define MyAppVersion "0.2.47"
 #define MyAppExeName "Umay-Dock.exe"
+#ifndef BuildDir
+#define BuildDir "..\target\release"
+#endif
 
 [Setup]
 AppId={{749783A4-725F-4DB0-9EC7-3961FF95E3AA}
@@ -21,8 +24,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 OutputDir=..\dist
-OutputBaseFilename=Umay-Dock-v0.2.46-Setup
-SetupIconFile=..\assets\kenar.ico
+OutputBaseFilename=Umay-Dock-v0.2.47-Setup
+SetupIconFile=..\assets\umay-dock.ico
 UninstallDisplayName=Umay Dock
 UninstallDisplayIcon={app}\{#MyAppExeName}
 CloseApplications=yes
@@ -30,8 +33,12 @@ RestartApplications=no
 SetupLogging=yes
 
 [Files]
-Source: "..\target\release\umay-dock.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
-Source: "..\target\release\kenar_tray_observer.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\umay-dock.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+Source: "{#BuildDir}\umay_tray_observer.dll"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{app}\kenar_tray_observer.dll"
+Type: files; Name: "{app}\kenar_tray_observer-*.dll"
 
 [Tasks]
 Name: "desktopicon"; Description: "Masaüstü kısayolu oluştur"; GroupDescription: "Ek görevler:"

@@ -605,7 +605,7 @@ impl App {
         let hidden = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             wide("STATIC").as_ptr(),
-            wide("Kenar workspace check").as_ptr(),
+            wide("Umay workspace check").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_MAXIMIZE,
             monitor.left,
             monitor.top,

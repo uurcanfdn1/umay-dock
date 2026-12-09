@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn copied_shortcut_survives_original_removal() {
         let base = std::env::temp_dir().join(format!(
-            "kenar-pin-{}-{}",
+            "umay-pin-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

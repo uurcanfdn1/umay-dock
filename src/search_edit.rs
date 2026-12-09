@@ -167,12 +167,25 @@ impl Edit {
     }
 
     pub unsafe fn click(&mut self, canvas: &Canvas, text: &str, origin: f32, width: f32, x: f32) {
+        self.click_styled(canvas, text, origin, width, x, 14., false);
+    }
+
+    pub unsafe fn click_styled(
+        &mut self,
+        canvas: &Canvas,
+        text: &str,
+        origin: f32,
+        width: f32,
+        x: f32,
+        font_size: f32,
+        bold: bool,
+    ) {
         self.anchor = None;
         self.high_surrogate = None;
         let mut previous = 0;
         let mut previous_x = origin;
         for next in text.char_indices().map(|(i, c)| i + c.len_utf8()) {
-            let next_x = canvas.caret_x(&text[..next], origin, width);
+            let next_x = canvas.caret_x_styled(&text[..next], origin, width, font_size, bold);
             if x < (previous_x + next_x) / 2. {
                 self.cursor = previous;
                 return;
@@ -193,17 +206,39 @@ impl Edit {
         color: u32,
         caret: bool,
     ) {
+        self.paint_styled(canvas, text, x, y, width, color, caret, 14., false, 0.);
+    }
+
+    pub unsafe fn paint_styled(
+        &self,
+        canvas: &Canvas,
+        text: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        color: u32,
+        caret: bool,
+        font_size: f32,
+        bold: bool,
+        end_caret_gap: f32,
+    ) {
         let selection = self.selection();
         if !selection.is_empty() {
-            let left = canvas.caret_x(&text[..selection.start], x, width);
-            let right = canvas.caret_x(&text[..selection.end], x, width);
+            let left = canvas.caret_x_styled(&text[..selection.start], x, width, font_size, bold);
+            let right = canvas.caret_x_styled(&text[..selection.end], x, width, font_size, bold);
             if right > left {
-                canvas.rect(left, y, right - left, 19., 2., theme::alpha(color, 58));
+                canvas.rect(left, y, right - left, font_size + 5., 2., theme::alpha(color, 58));
             }
         }
         if caret {
-            let caret_x = canvas.caret_x(&text[..self.cursor], x, width);
-            canvas.line(caret_x, y, caret_x, y + 19., 1.5, color);
+            let caret_x = canvas.caret_x_styled(&text[..self.cursor], x, width, font_size, bold)
+                + if !text.is_empty() && self.cursor == text.len() {
+                    end_caret_gap
+                } else {
+                    0.
+                };
+            let caret_x = caret_x.min(x + width);
+            canvas.line(caret_x, y, caret_x, y + font_size + 5., 1.5, color);
         }
     }
 }

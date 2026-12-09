@@ -89,7 +89,7 @@ impl Session {
     pub fn new() -> Option<Self> {
         unsafe {
             let session = Handle::new(WinHttpOpen(
-                wide("Kenar").as_ptr(),
+                wide("Umay Dock").as_ptr(),
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                 null(),
                 null(),

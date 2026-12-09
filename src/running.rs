@@ -201,6 +201,40 @@ pub unsafe fn maximized_monitors() -> Vec<HMONITOR> {
     monitors
 }
 
+/// A maximized-window scan walks every top-level window. Keep foreground
+/// changes immediate, but avoid doing the same scan on every 40 ms UI tick.
+#[derive(Default)]
+pub struct MaximizedState {
+    last_scan: Option<u64>,
+    monitors: Vec<HMONITOR>,
+}
+
+impl MaximizedState {
+    fn scan_due(&self, now: u64, force: bool) -> bool {
+        force || self.last_scan.is_none_or(|last| now.saturating_sub(last) >= 200)
+    }
+
+    pub unsafe fn refresh(&mut self, now: u64, force: bool) -> &[HMONITOR] {
+        if self.scan_due(now, force) {
+            self.last_scan = Some(now);
+            self.monitors = maximized_monitors();
+        }
+        &self.monitors
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn maximized_scan_throttles_ui_ticks_but_honors_forced_refresh() {
+    let mut state = MaximizedState::default();
+    assert!(state.scan_due(0, false));
+    state.last_scan = Some(1000);
+    assert!(!state.scan_due(1040, false));
+    assert!(!state.scan_due(1199, false));
+    assert!(state.scan_due(1200, false));
+    assert!(state.scan_due(1040, true));
+}
+
 pub unsafe fn minimize_on_monitor(monitor: HMONITOR) {
     unsafe extern "system" fn minimize(hwnd: HWND, target: LPARAM) -> BOOL {
         if IsIconic(hwnd) == 0

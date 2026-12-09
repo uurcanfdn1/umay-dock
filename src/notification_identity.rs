@@ -10,7 +10,7 @@ use windows_sys::Win32::{
 fn directory() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    (dir.join("Kenar.Identity.msix").is_file() && dir.join("Kenar.Identity.json").is_file())
+    (dir.join("Umay.Identity.msix").is_file() && dir.join("Umay.Identity.json").is_file())
         .then(|| dir.to_owned())
 }
 
@@ -37,7 +37,7 @@ fn deploy(remove: bool, wait_for_process_exit: bool) -> bool {
     let (Some(dir), Some(system_root)) = (directory(), std::env::var_os("SystemRoot")) else {
         return false;
     };
-    let Ok(identity) = std::fs::read_to_string(dir.join("Kenar.Identity.json")) else {
+    let Ok(identity) = std::fs::read_to_string(dir.join("Umay.Identity.json")) else {
         return false;
     };
     let parent = if wait_for_process_exit {
@@ -55,10 +55,10 @@ fn deploy(remove: bool, wait_for_process_exit: bool) -> bool {
         "-Command",
         include_str!("notification_identity.ps1"),
     ])
-    .env("KENAR_IDENTITY_DIRECTORY", dir)
-    .env("KENAR_IDENTITY_METADATA", identity)
-    .env("KENAR_IDENTITY_WAIT_PID", parent.to_string())
-    .env("KENAR_IDENTITY_REMOVE", if remove { "1" } else { "0" })
+    .env("UMAY_IDENTITY_DIRECTORY", dir)
+    .env("UMAY_IDENTITY_METADATA", identity)
+    .env("UMAY_IDENTITY_WAIT_PID", parent.to_string())
+    .env("UMAY_IDENTITY_REMOVE", if remove { "1" } else { "0" })
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null())

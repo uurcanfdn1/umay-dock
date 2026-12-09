@@ -140,7 +140,7 @@ impl Preview {
             frame: if hwnd.is_null() {
                 null_mut()
             } else {
-                unsafe { window("Kenar Preview Frames", true, false) }
+                unsafe { window("Umay Preview Frames", true, false) }
             },
             hover: -1,
             close_hover: false,
@@ -551,14 +551,14 @@ impl Preview {
         // Only the disposable regression probe is eligible for this diagnostic.
         let mut title = [0u16; 128];
         let n = GetWindowTextW(hwnd, title.as_mut_ptr(), 128);
-        if String::from_utf16_lossy(&title[..n.max(0) as usize]) != "Kenar monitor regression probe"
+        if String::from_utf16_lossy(&title[..n.max(0) as usize]) != "Umay monitor regression probe"
         {
             return;
         }
         self.hide();
         self.entries = vec![Entry {
             hwnd,
-            title: "Kenar monitor regression probe".into(),
+            title: "Umay monitor regression probe".into(),
         }];
         self.page = 0;
         self.cols = 1;

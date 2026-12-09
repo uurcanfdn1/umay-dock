@@ -3,7 +3,7 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $task = "Umay Dock ($sid)"
 $legacy = Get-ScheduledTask -TaskPath '\' -TaskName "Kenar Alpha ($sid)" -ErrorAction SilentlyContinue
 $existing = Get-ScheduledTask -TaskPath '\' -TaskName $task -ErrorAction SilentlyContinue
-if (!$env:KENAR_LOGON_EXE) {
+if (!$env:UMAY_LOGON_EXE) {
     if ($existing) {
         Unregister-ScheduledTask -InputObject $existing -Confirm:$false
     }
@@ -13,7 +13,7 @@ if (!$env:KENAR_LOGON_EXE) {
     exit
 }
 
-$exe = $env:KENAR_LOGON_EXE
+$exe = $env:UMAY_LOGON_EXE
 $arguments = '--background --startup'
 if ($existing -and $existing.State -ne 'Disabled' -and
     $existing.Actions.Count -eq 1 -and $existing.Actions[0].Execute -eq $exe -and

@@ -1,5 +1,6 @@
 use super::*;
 pub const PAGE_COUNT: usize = 14;
+pub const fn default_wallpaper_choice() -> u8 { 0 }
 pub const QUICK: usize = 8;
 const DOCK: usize = 9;
 const TOP: usize = 10;
@@ -33,7 +34,7 @@ const PAGE_NAMES: [&str; PAGE_COUNT] = [
 ];
 const DOCK_TABS: &[(usize, &str)] = &[
     (DOCK, "Temel"),
-    (3, "Uygulamalar"),
+    (3, "Sabit uygulamalar"),
     (2, "Ölçüler"),
     (4, "Gelişmiş"),
 ];
@@ -60,20 +61,66 @@ const DESCRIPTIONS: [&str; PAGE_COUNT] = [
     "Ortadaki saatte gösterilen bilgileri seç.",
     "Başlat, tepsi ve ses panelinin arka planını ayrı ayrı ayarla.",
 ];
-const SEARCH: (f32, f32, f32, f32) = (477., 17., 235., 32.);
-const SEARCH_TEXT_X: f32 = 510.;
-const QUICK_LINKS: [(usize, &str, &str, &str); 3] = [
-    (APPEARANCE, "Görünüm", "Tema ve vurgu rengi", "\u{E790}"),
-    (DOCK, "Alt Dock", "Simgeler ve görünürlük", "\u{E71D}"),
-    (CLOCK, "Saat ve tarih", "Saat biçimi ve medya", "\u{E787}"),
+const SEARCH: (f32, f32, f32, f32) = (18., 74., 216., 37.);
+const SEARCH_TEXT_X: f32 = 54.;
+const QUICK_LINKS: [(usize, &str, &str, &str); 6] = [
+    (APPEARANCE, "Görünüm", "Tema ve renkler", "\u{E790}"),
+    (DOCK, "Alt Dock", "Simgeler ve düzen", "\u{E71D}"),
+    (TOP, "Üst Çubuk", "Saat, notch, hava", "\u{ECAA}"),
+    (5, "Başlat", "Arama ve paneller", "\u{E8A7}"),
+    (CLOCK, "Saat ve tarih", "Biçim ve bilgiler", "\u{E787}"),
+    (6, "Sistem", "Başlangıç, güncelleme", "\u{E713}"),
 ];
 fn quick_link(index: usize) -> Region {
-    (245. + index as f32 * 170., 497., 166., 70.)
+    (245. + (index % 3) as f32 * 170., 497. + (index / 3) as f32 * 74., 166., 68.)
 }
 const SEARCH_ROWS: usize = 9;
 const SEARCH_TOP: f32 = 113.;
 const SEARCH_STEP: f32 = 57.;
+const SIDEBAR_TOP: f32 = 136.;
+const SIDEBAR_GROUP_HEIGHT: f32 = 44.;
+const SIDEBAR_CHILD_HEIGHT: f32 = 29.;
 type Region = (f32, f32, f32, f32);
+
+#[derive(Clone, Copy)]
+struct SidebarItem {
+    page: usize,
+    y: f32,
+    child: bool,
+}
+
+// Keep the detailed pages discoverable in the left rail. Only the currently
+// selected group expands, so all seven main categories remain visible at once.
+fn sidebar_items(page: usize) -> Vec<SidebarItem> {
+    let mut y = SIDEBAR_TOP;
+    let mut items = Vec::with_capacity(11);
+    for &(root, _, _) in &SECTIONS {
+        items.push(SidebarItem {
+            page: root,
+            y,
+            child: false,
+        });
+        y += SIDEBAR_GROUP_HEIGHT;
+        if section(page) == root {
+            for &(subpage, _) in tabs(root) {
+                items.push(SidebarItem {
+                    page: subpage,
+                    y,
+                    child: true,
+                });
+                y += SIDEBAR_CHILD_HEIGHT;
+            }
+        }
+    }
+    items
+}
+
+fn sidebar_label(page: usize) -> &'static str {
+    tabs(page)
+        .iter()
+        .find_map(|&(id, label)| (id == page).then_some(label))
+        .unwrap_or(PAGE_NAMES[page])
+}
 #[derive(Default)]
 pub struct Navigation {
     query: String,
@@ -81,6 +128,23 @@ pub struct Navigation {
     focused: bool,
     row: usize,
     spotlight: Option<Region>,
+    scroll: f32,
+    // Wheel input can arrive much faster than a layered-window GDI+ present.
+    // Aggregate pending input and draw once from the normal message queue.
+    scroll_redraw_pending: bool,
+    spotlight_label: Option<String>,
+    hovered: Option<usize>,
+    expanded_pages: [bool; PAGE_COUNT],
+    sidebar_expanded: bool,
+    info_label: Option<String>,
+    screen_drag: Option<DisplayDrag>,
+    screen_layout: Option<Vec<DisplayPlacement>>,
+    screen_layout_expanded: bool,
+    screen_layout_zoom: f32,
+    screen_layout_pan: (f32, f32),
+    screen_layout_pan_drag: Option<(f32, f32, f32, f32)>,
+    screen_choice: Option<DisplayChoice>,
+    display_modal_last_seconds: Option<u64>,
 }
 fn section(page: usize) -> usize {
     if DOCK_TABS.iter().any(|&(id, _)| id == page) {
@@ -126,6 +190,7 @@ const INDEX: &[Setting] = &[
     entry(0, "Ekran seçimi", "monitör ikinci ekran ana", 119., 82.),
     entry(6, "Hızlı Komut Paleti", "komut paleti arama launcher alt space etkin", 361., 43.),
     entry(6, "WinSS ekran görüntüsü", "screenshot snipping printscreen ekran yakalama", 415., 43.),
+    entry(6, "Windows etkinleştirme", "lisans dijital lisans microsoft hesabı ürün anahtarı aktivasyon windows etkinleştir", 0., 0.),
     entry(
         0,
         "Bu ekranda Umay Dock’u kullan",
@@ -352,7 +417,7 @@ const INDEX: &[Setting] = &[
         381.,
         43.,
     ),
-    entry(6, "Varsayılana dön", "sıfırla fabrika ayarları", 510., 34.),
+    entry(6, "Varsayılana dön", "sıfırla fabrika ayarları", 617., 34.),
     entry(
         APPEARANCE,
         "Ayarlar teması",
@@ -609,11 +674,12 @@ impl Ui {
             WindowTheme::Dark => false,
             WindowTheme::Light => true,
         };
-        let surface = if light { 0xfff3f6f8 } else { 0xff101820 };
+        // GNOME-style quiet surfaces with KDE-style accent feedback.
+        let surface = if light { 0xfff7f8fb } else { 0xff141820 };
         Self {
             surface,
-            panel: if light { 0xffe8eff1 } else { 0xff15232b },
-            card: if light { 0xffe5ecef } else { 0xff1c2a33 },
+            panel: if light { 0xffedf0f5 } else { 0xff1a2029 },
+            card: if light { 0xffe8ecf2 } else { 0xff252c37 },
             fg: theme::foreground(surface),
             muted: theme::muted(surface),
             accent: theme::normalize_accent(config.accent),
@@ -652,16 +718,19 @@ unsafe fn button(c: &Canvas, x: f32, y: f32, w: f32, label: &str, on: bool, ui: 
         y,
         w,
         34.,
-        8.,
+        10.,
         if c.pressed(x, y, w, 34.) {
             theme::mix(ui.surface, ui.fg, 0.025)
         } else if on {
-            theme::mix(ui.card, ui.accent, 0.27)
+            theme::mix(ui.card, ui.accent, 0.23)
         } else {
             ui.card
         },
     );
-    c.text_line(label, x + 12., y + 8., w - 20., 12., ui.fg, on);
+    if on {
+        c.focus_outline(x, y, w, 34., 10., theme::alpha(ui.accent, 100));
+    }
+    c.text_line(label, x + 12., y + 7., w - 20., 13., ui.fg, on);
 }
 unsafe fn range(
     c: &Canvas,
@@ -673,11 +742,14 @@ unsafe fn range(
     suffix: &str,
     ui: &Ui,
 ) {
-    c.text_line(label, 245., y - 25., 430., 13., ui.fg, true);
-    c.line(245., y, 661., y, 4., theme::mix(ui.surface, ui.fg, 0.18));
-    let x = 245. + 416. * ((value - min) / (max - min)).clamp(0., 1.);
-    c.line(245., y, x, y, 4., ui.accent);
-    let knob = if c.pressed(245., y - 14., 416., 28.) {
+    // A continuous grouped control with a named value, while preserving the
+    // original slider geometry and its click/drag targets.
+    c.rect(245., y - 29., 506., 54., 12., ui.card);
+    c.text_line(label, 259., y - 24., 412., 13., ui.fg, true);
+    c.line(259., y, 661., y, 4., theme::mix(ui.surface, ui.fg, 0.18));
+    let x = 259. + 402. * ((value - min) / (max - min)).clamp(0., 1.);
+    c.line(259., y, x, y, 4., ui.accent);
+    let knob = if c.pressed(259., y - 14., 402., 28.) {
         9.
     } else {
         12.
@@ -698,20 +770,55 @@ unsafe fn range(
     );
 }
 impl App {
+    /// A deliberate Umay style selection also updates Windows once. External
+    /// Windows theme changes never write back to the Umay preference.
+    unsafe fn choose_settings_style(&mut self, style: WindowTheme) {
+        self.config.settings_theme = style;
+        let windows_light = match style {
+            WindowTheme::Dark => Some(false),
+            WindowTheme::Light => Some(true),
+            WindowTheme::System => None,
+        };
+        if let Some(light) = windows_light {
+            if let Err(reason) = theme::set_windows_color_mode(light) {
+                MessageBoxW(
+                    self.settings,
+                    wide(&format!("Umay görünümü değiştirildi, ancak Windows teması senkronize edilemedi. {reason}")).as_ptr(),
+                    wide("Windows tema eşitleme").as_ptr(),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+        }
+    }
+
     pub unsafe fn settings_jump(&mut self, page: usize, spotlight: Option<Region>) {
+        let expanded_pages = self.settings_nav.expanded_pages;
+        let sidebar_expanded = self.settings_nav.sidebar_expanded
+            || ADWAITA_NAV.iter().position(|item| item.0 == page).is_some_and(|index| index >= ADWAITA_MAIN_COUNT);
         self.page = page;
         self.settings_nav = Navigation {
             spotlight,
+            expanded_pages,
+            sidebar_expanded,
             ..Default::default()
         };
         if page == taskbar_widgets::PAGE {
             self.widgets.refresh();
+        }
+        if page==0 {
+            // Missed WM_DISPLAYCHANGE during a synchronous display operation
+            // must never leave the settings list stale.
+            self.sync_display_surfaces();
+            self.refresh_display_cache();
         }
         self.draw_settings();
     }
 
     unsafe fn open_setting_result(&mut self, index: usize) {
         if let Some(setting) = search(&self.settings_nav.query).get(index) {
+            let target_label = setting.label.to_owned();
+            let target_y = setting.y;
+            let target_h = setting.h;
             let destination = if setting.page == 0
                 && setting.y >= 291.
                 && self
@@ -724,6 +831,45 @@ impl App {
                 (241., setting.y, 514., setting.h)
             };
             self.settings_jump(setting.page, Some(destination));
+            // Search reaches even controls kept inside the collapsible detail area.
+            self.settings_nav.expanded_pages[setting.page] = true;
+            if setting.page == APPEARANCE && (target_label == "Ayarlar teması" || target_label == "Vurgu rengi") {
+                self.settings_nav.scroll = if target_label == "Vurgu rengi" { 205. } else { 0. };
+                self.draw_settings();
+                return;
+            }
+            if setting.page == 0 && target_label == "Ekran seçimi" {
+                self.settings_nav.scroll = 0.;
+                self.draw_settings();
+                return;
+            }
+            let rows = self.adwaita_rows();
+            let target_folded = search_edit::fold_search(&target_label);
+            let eligible = |row: &&AdwaitaRow| !matches!(row.kind,
+                AdwaitaKind::Heading|AdwaitaKind::Help|AdwaitaKind::Preview(_)|AdwaitaKind::Disclosure(_));
+            let exact = rows.iter().filter(eligible).find(|row|
+                search_edit::fold_search(&row.label) == target_folded);
+            let positional = rows.iter().filter(eligible).find(|row| {
+                match row.action {
+                    AdwaitaAction::StyleChoices(_) => target_folded.contains("gorunum"),
+                    AdwaitaAction::Legacy(_, old_y) => {
+                        (target_y..target_y + target_h).contains(&old_y)
+                    }
+                    AdwaitaAction::Slider(id) => adwaita_legacy_slider_y(setting.page,id)
+                        .is_some_and(|old_y| (target_y-16. ..target_y+target_h+16.).contains(&old_y)),
+                    _ => false,
+                }
+            });
+            let fuzzy = rows.iter().filter(eligible).find(|row| {
+                let label = search_edit::fold_search(&row.label);
+                label.contains(&target_folded) || (target_folded.contains(&label) && label.len() > 7)
+            });
+            if let Some(row) = exact.or(positional).or(fuzzy) {
+                self.settings_nav.scroll = (row.y - ADWAITA_CONTENT_TOP - 12.)
+                    .clamp(0., adwaita_scroll_limit(&rows));
+                self.settings_nav.spotlight_label = Some(row.label.clone());
+                self.draw_settings();
+            }
         }
     }
 
@@ -807,7 +953,7 @@ impl App {
     }
 
     pub unsafe fn settings_char(&mut self, key: usize) {
-        if !self.settings_nav.focused {
+        if self.settings_nav.screen_layout_expanded || !self.settings_nav.focused {
             return;
         }
         let nav = &mut self.settings_nav;
@@ -889,6 +1035,10 @@ impl App {
                 wide("Umay Dock").as_ptr(),
                 MB_OK | MB_ICONINFORMATION,
             );
+        } else if self.config.win_start {
+            // Re-enabling Win support should also offer the integrated
+            // elevated helper, without requiring a Dock restart.
+            PostMessageW(self.controller, start_key::LAUNCH_HELPER, 0, 0);
         }
     }
 
@@ -907,7 +1057,10 @@ impl App {
     }
 
     unsafe fn setting_switch(&self, c: &Canvas, y: f32, label: &str, on: bool, ui: &Ui) {
-        c.rect(245., y - 19., 506., 40., 8., ui.card);
+        c.rect(245., y - 19., 506., 40., 11., ui.card);
+        if on {
+            c.rect(247., y - 7., 3., 16., 1.5, theme::alpha(ui.accent, 175));
+        }
         if let Some(detail) = switch_description(label) {
             c.text_line(label, 259., y - 17., 420., 13., ui.fg, true);
             c.text_line(detail, 259., y + 1., 423., 11., ui.muted, false);
@@ -1003,13 +1156,18 @@ impl App {
             " px",
             ui,
         );
-        c.text_line("Kişiselleştirme", 245., 465., 506., 15., ui.fg, true);
+        c.text_line("Ayarlarına hızlı eriş", 245., 465., 506., 15., ui.fg, true);
         for (index, (_, title, detail, icon)) in QUICK_LINKS.into_iter().enumerate() {
             let (x, y, w, h) = quick_link(index);
-            c.rect(x, y, w, h, 13., ui.card);
-            c.glyph(icon, x + 13., y + 14., 18., ui.accent);
-            c.text_line(title, x + 40., y + 12., w - 48., 13., ui.fg, true);
-            c.text_line(detail, x + 13., y + 40., w - 25., 11., ui.muted, false);
+            c.rect(x, y, w, h, 12., if c.pressed(x, y, w, h) {
+                theme::mix(ui.card, ui.accent, 0.15)
+            } else {
+                ui.card
+            });
+            c.glyph(icon, x + 13., y + 13., 18., ui.accent);
+            c.text_line(title, x + 40., y + 12., w - 58., 12., ui.fg, true);
+            c.glyph("\u{E76C}", x + w - 22., y + 16., 12., ui.muted);
+            c.text_line(detail, x + 13., y + 40., w - 26., 11., ui.muted, false);
         }
     }
 
@@ -1027,7 +1185,8 @@ impl App {
                 self.config.top_color,
             )
         };
-        c.text_line("Görünüm", 245., y + 8., 155., 14., ui.fg, true);
+        c.rect(245., y - 8., 506., 50., 12., ui.card);
+        c.text_line("Görünüm", 259., y + 8., 151., 14., ui.fg, true);
         for (x, label, enabled) in [
             (411., "Koyu", !glass),
             (496., "Cam", glass && !frosted),
@@ -1304,7 +1463,8 @@ impl App {
         }
     }
 
-    pub unsafe fn draw_settings(&self) {
+    #[allow(dead_code)]
+    pub unsafe fn draw_settings_legacy(&self) {
         let sc = self.settings_scale;
         let c = Canvas::new((780. * sc) as i32, (660. * sc) as i32, sc)
             .with_press(self.control_press(self.settings));
@@ -1319,7 +1479,7 @@ impl App {
             radius,
             theme::alpha(ui.surface, if frosted { 224 } else { 255 }),
         );
-        let sidebar = theme::alpha(ui.panel, if frosted { 233 } else { 255 });
+        let sidebar = theme::alpha(ui.panel, if frosted { 240 } else { 255 });
         let outline = rounded(0., 0., 780., 660., radius);
         let mut state = 0;
         GdipSaveGraphics(c.g, &mut state);
@@ -1329,62 +1489,65 @@ impl App {
         GdipDeletePath(outline);
         if let Some(logo) = &self.logo {
             if theme::bright(ui.surface) {
-                c.rect(24., 25., 38., 38., 10., 0xff263744);
+                c.rect(22., 22., 40., 40., 12., 0xff263744);
             }
-            c.artwork(logo, 24., 25., 38.);
+            c.artwork(logo, 22., 22., 40.);
         } else {
-            c.rect(24., 25., 38., 38., 11., ui.accent);
-            c.text("U", 34., 27., 35., 25., theme::foreground(ui.accent), true);
+            c.rect(22., 22., 40., 40., 12., ui.accent);
+            c.text("U", 33., 27., 35., 25., theme::foreground(ui.accent), true);
         }
-        c.text_line("Umay Dock", 75., 28., 130., 20., ui.fg, true);
-        c.text_line("Kişiselleştirme", 76., 54., 120., 12., ui.muted, false);
+        c.text_line("Umay Dock", 74., 23., 124., 19., ui.fg, true);
+        c.text_line("Ayarlar", 75., 48., 120., 12., ui.muted, false);
         c.line(214., 0., 214., 660., 1., theme::alpha(ui.fg, 26));
         let active = section(self.page);
-        for (i, &(page, label, glyph)) in SECTIONS.iter().enumerate() {
-            let y = 111. + i as f32 * 53.;
-            if active == page && !c.pressed(16., y, 183., 46.) {
-                c.rect(
-                    16.,
-                    y,
-                    183.,
-                    46.,
-                    10.,
-                    theme::mix(ui.panel, ui.accent, 0.17),
-                );
+        c.text_line("KATEGORİLER", 23., 121., 150., 10., ui.muted, true);
+        for item in sidebar_items(self.page) {
+            let y = item.y + 1.;
+            if item.child {
+                let selected = self.page == item.page;
+                if selected || c.pressed(27., y, 175., 27.) {
+                    c.rect(
+                        27., y, 175., 27., 8.,
+                        if selected { theme::mix(ui.panel, ui.accent, 0.22) }
+                        else { theme::mix(ui.panel, ui.fg, 0.08) },
+                    );
+                }
+                if selected {
+                    c.circle(39., y + 11., 5., ui.accent);
+                } else {
+                    c.circle(40., y + 12., 3., theme::alpha(ui.muted, 145));
+                }
+                c.text_line(sidebar_label(item.page), 54., y + 5., 141., 12.,
+                    if selected { ui.fg } else { ui.muted }, selected);
+            } else if let Some(&(_, label, glyph)) = SECTIONS.iter().find(|&&(page, _, _)| page == item.page) {
+                let selected = active == item.page;
+                if selected || c.pressed(15., y, 186., 40.) {
+                    c.rect(
+                        15., y, 186., 40., 10.,
+                        if selected { theme::mix(ui.panel, ui.accent, 0.16) }
+                        else { theme::mix(ui.panel, ui.fg, 0.07) },
+                    );
+                }
+                if selected {
+                    c.rect(17., y + 9., 3., 22., 1.5, ui.accent);
+                }
+                c.glyph(glyph, 30., y + 11., 17., if selected { ui.accent } else { ui.muted });
+                c.text_line(label, 57., y + 10., 131., 13., ui.fg, selected);
             }
-            if active == page {
-                c.rect(17., y + 10., 3., 26., 1.5, ui.accent);
-            }
-            c.glyph(
-                glyph,
-                30.,
-                y + 13.,
-                17.,
-                if active == page { ui.accent } else { ui.muted },
-            );
-            c.text_line(label, 57., y + 12., 139., 13., ui.fg, active == page);
         }
-        c.text_line(
-            "Ayarlar · Ctrl+Alt+K",
-            26.,
-            601.,
-            170.,
-            11.,
-            ui.muted,
-            false,
-        );
-        c.text_line("Ayar ara · Ctrl+F", 26., 624., 170., 11., ui.muted, false);
-        c.line(245., 104., 751., 104., 1., theme::alpha(ui.fg, 24));
-        c.text_line(
+        c.line(22., 583., 192., 583., 1., theme::alpha(ui.fg, 26));
+        c.glyph("\u{E721}", 24., 599., 14., ui.muted);
+        c.text_line("Ctrl+F   Ayarlarda ara", 46., 597., 152., 11., ui.muted, false);
+        c.glyph("\u{E713}", 24., 626., 14., ui.muted);
+        c.text_line("Ctrl+Alt+K   Ayarları aç", 46., 623., 152., 11., ui.muted, false);
+        c.line(214., 66., 780., 66., 1., theme::alpha(ui.fg, 24));
+        c.centered_text_line(
             if self.settings_nav.query.is_empty() {
-                PAGE_NAMES[active]
+                PAGE_NAMES[self.page]
             } else {
                 "Arama sonuçları"
             },
-            245.,
-            20.,
-            228.,
-            24.,
+            245., 19., 478., 17.,
             ui.fg,
             true,
         );
@@ -1392,17 +1555,22 @@ impl App {
             c.text_line(
                 DESCRIPTIONS[self.page],
                 245.,
-                50.,
+                82.,
                 474.,
-                11.,
+                12.,
                 ui.muted,
                 false,
             );
+        } else {
+            c.text_line(
+                &format!("{} eşleşen ayar · Sonuçlardan birini seç", search(&self.settings_nav.query).len()),
+                245., 82., 474., 11., ui.muted, false,
+            );
         }
-        c.rect(728., 18., 37., 36., 12., ui.card);
+        c.rect(728., 18., 37., 36., 18., ui.card);
         c.glyph("\u{E711}", 738., 27., 15., ui.muted);
         let (x, y, w, h) = SEARCH;
-        c.rect(x, y, w, h, 10., ui.card);
+        c.rect(x, y, w, h, 10., theme::mix(ui.panel, ui.fg, 0.065));
         c.glyph("\u{E721}", x + 11., y + 10., 15., ui.muted);
         if self.settings_nav.focused {
             c.focus_outline(x, y, w, h, 9., ui.accent);
@@ -1411,7 +1579,7 @@ impl App {
                 &self.settings_nav.query,
                 SEARCH_TEXT_X,
                 y + 9.,
-                170.,
+                124.,
                 ui.fg,
                 true,
             );
@@ -1424,26 +1592,15 @@ impl App {
             },
             SEARCH_TEXT_X,
             y + 8.,
-            172.,
-            14.,
-            ui.fg,
+            127.,
+            13.,
+            if self.settings_nav.query.is_empty() { ui.muted } else { ui.fg },
             false,
         );
         if !self.settings_nav.query.is_empty() {
-            c.glyph("\u{E711}", 688., y + 11., 12., ui.muted);
+            c.glyph("\u{E711}", 180., y + 11., 12., ui.muted);
             self.draw_search_results(&c, &ui);
         } else {
-            for (i, &(id, label)) in tabs(self.page).iter().enumerate() {
-                button(
-                    &c,
-                    245. + i as f32 * 126.,
-                    67.,
-                    118.,
-                    label,
-                    id == self.page,
-                    &ui,
-                );
-            }
             match self.page {
                 QUICK => self.draw_quick(&c, &ui),
                 DOCK => self.draw_dock_settings(&c, &ui),
@@ -1794,17 +1951,17 @@ impl App {
                     self.setting_switch(&c, 416., "WinSS ekran görüntüsü", self.config.winss_enabled, &ui);
                     c.text_line("PrtSc ile alan seç · Tepsiden yakalama ve ayarlar", 245., 444., 506., 11., ui.muted, false);
                     button(&c, 245., 471., 236., "WinSS ayarlarını aç", false, &ui);
-                    c.text_line("Sürüm ve bakım", 245., 535., 506., 15., ui.fg, true);
+                    c.text_line("Sürüm ve bakım", 245., 571., 506., 15., ui.fg, true);
                     c.text_line(
                         concat!("Umay Dock ", env!("CARGO_PKG_VERSION")),
                         245.,
-                        559.,
+                        593.,
                         506.,
                         13.,
                         ui.muted,
                         false,
                     );
-                    button(&c, 245., 598., 260., "Varsayılana dön", false, &ui);
+                    button(&c, 245., 617., 260., "Varsayılana dön", false, &ui);
                     self.setting_switch(
                         &c,
                         128.,
@@ -1936,6 +2093,20 @@ impl App {
     }
 
     pub unsafe fn hide_settings(&mut self) {
+        if self.display_pending.is_some() {
+            // Closing Settings during a display preview must never discard
+            // the confirmation surface while leaving the trial active.
+            self.confirm_display_change(false);
+            if self.display_pending.is_some() {
+                // The rollback failed: keep its confirmation UI reachable.
+                return;
+            }
+        }
+        if self.slider != 0 {
+            self.slider = 0;
+            ReleaseCapture();
+            self.config.save();
+        }
         self.settings_nav = Navigation::default();
         self.settings_open = false;
         self.settings_reveal.set(
@@ -1962,20 +2133,21 @@ impl App {
             }
         }
     }
-    pub unsafe fn settings_click(&mut self, x: f32, y: f32) {
+    #[allow(dead_code)]
+    pub unsafe fn settings_click_legacy(&mut self, x: f32, y: f32) {
         if (728. ..768.).contains(&x) && (18. ..54.).contains(&y) {
             self.hide_settings();
             return;
         }
         if within(x, y, SEARCH) {
-            if x >= 683. && !self.settings_nav.query.is_empty() {
+            if x >= 178. && !self.settings_nav.query.is_empty() {
                 self.settings_nav = Navigation::default();
             } else if let Some(canvas) = self.settings_frame.borrow().as_ref() {
                 self.settings_nav.edit.click(
                     canvas,
                     &self.settings_nav.query,
                     SEARCH_TEXT_X,
-                    170.,
+                    124.,
                     x,
                 );
             }
@@ -1984,14 +2156,23 @@ impl App {
             self.draw_settings();
             return;
         }
-        for (i, &(page, ..)) in SECTIONS.iter().enumerate() {
-            if within(x, y, (16., 111. + i as f32 * 53., 183., 46.)) {
-                self.settings_jump(page, None);
+        for item in sidebar_items(self.page) {
+            let rect = if item.child {
+                (27., item.y + 1., 175., 27.)
+            } else {
+                (15., item.y + 1., 186., 40.)
+            };
+            if within(x, y, rect) {
+                self.settings_jump(item.page, None);
                 return;
             }
         }
         if !self.settings_nav.query.is_empty() {
-            if (245. ..751.).contains(&x) && y >= SEARCH_TOP && (y - SEARCH_TOP) % SEARCH_STEP < 48.
+            let visible = search(&self.settings_nav.query).len().min(SEARCH_ROWS);
+            if (245. ..751.).contains(&x)
+                && y >= SEARCH_TOP
+                && y < SEARCH_TOP + visible as f32 * SEARCH_STEP
+                && (y - SEARCH_TOP) % SEARCH_STEP < 48.
             {
                 let index = self.settings_nav.row.saturating_sub(SEARCH_ROWS - 1)
                     + ((y - SEARCH_TOP) / SEARCH_STEP) as usize;
@@ -1999,13 +2180,9 @@ impl App {
             }
             return;
         }
-        self.settings_nav = Navigation::default();
-        for (i, &(page, _)) in tabs(self.page).iter().enumerate() {
-            if within(x, y, (245. + i as f32 * 126., 67., 118., 34.)) {
-                self.settings_jump(page, None);
-                return;
-            }
-        }
+        let expanded_pages=self.settings_nav.expanded_pages;
+        let sidebar_expanded=self.settings_nav.sidebar_expanded;
+        self.settings_nav = Navigation { expanded_pages, sidebar_expanded, ..Default::default() };
         if y < 65. {
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor) != 0 {
@@ -2283,7 +2460,7 @@ impl App {
         } else if self.page == APPEARANCE {
             if let Some(index) = (0..THEMES.len()).find(|&index| within(x, y, theme_button(index)))
             {
-                self.config.settings_theme = THEMES[index].0;
+                self.choose_settings_style(THEMES[index].0);
             } else if let Some(index) =
                 (0..ACCENTS.len()).find(|&index| within(x, y, accent_button(index)))
             {
@@ -2335,7 +2512,7 @@ impl App {
             } else if within(x, y, (245., 471., 236., 34.)) {
                 self.screenshot.settings();
                 return;
-            } else if within(x, y, (245., 598., 260., 34.)) {
+            } else if within(x, y, (245., 617., 260., 34.)) {
                 self.restore_defaults();
                 return;
             } else if (220. ..254.).contains(&y) && x < 515. && self.updater.is_installed() {
@@ -2426,7 +2603,7 @@ impl App {
         self.draw_settings();
     }
     pub unsafe fn slide(&mut self, x: f32) {
-        let t = ((x - 245.) / 416.).clamp(0., 1.);
+        let t = ((x - ADWAITA_SLIDER_X) / ADWAITA_SLIDER_W).clamp(0., 1.);
         match self.slider {
             1 => self.config.transparency = (t * 100.).round() as u8,
             2 => self.config.dock_transparency = (t * 100.).round() as u8,
@@ -2554,3 +2731,5 @@ fn size_rows(c: &Config) -> [(i32, f32, &'static str, f32, f32, f32, &'static st
         ),
     ]
 }
+
+include!("settings_adwaita.rs");

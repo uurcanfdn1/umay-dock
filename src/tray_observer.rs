@@ -55,7 +55,7 @@ unsafe fn observe(message: &CWPRETSTRUCT) {
 /// # Safety
 /// Called by Windows with the WH_CALLWNDPROCRET hook ABI.
 #[no_mangle]
-pub unsafe extern "system" fn kenar_observe_tray(
+pub unsafe extern "system" fn umay_observe_tray(
     code: i32,
     wparam: WPARAM,
     lparam: LPARAM,

@@ -99,7 +99,7 @@ pub struct Pane {
 fn worker(f: impl FnOnce() -> Result + Send + 'static) -> Option<mpsc::Receiver<Result>> {
     let (send, recv) = mpsc::channel();
     std::thread::Builder::new()
-        .name("kenar-notifications".into())
+        .name("umay-notifications".into())
         .spawn(move || {
             let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
             let _ = send.send(f());

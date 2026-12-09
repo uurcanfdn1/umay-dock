@@ -331,7 +331,7 @@ impl Pane {
         }
         let (send, receive) = mpsc::channel();
         if std::thread::Builder::new()
-            .name("kenar-clipboard-thumbnails".into())
+            .name("umay-clipboard-thumbnails".into())
             .spawn(move || {
                 let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
                 if initialized {
@@ -425,7 +425,7 @@ impl Pane {
         };
         let (send, receive) = mpsc::channel();
         self.request = std::thread::Builder::new()
-            .name("kenar-clipboard".into())
+            .name("umay-clipboard".into())
             .spawn(move || {
                 let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
                 let history = (|| {
@@ -517,7 +517,7 @@ impl Pane {
                 let item = row.item.clone();
                 let (send, receive) = mpsc::channel();
                 if std::thread::Builder::new()
-                    .name("kenar-clipboard-image".into())
+                    .name("umay-clipboard-image".into())
                     .spawn(move || {
                         if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
                             let _ = send.send(image_data(&item));

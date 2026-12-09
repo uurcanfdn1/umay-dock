@@ -12,6 +12,8 @@ mod clipboard;
 mod dancer;
 mod desktop;
 mod diagnostics;
+mod display_settings;
+mod display_layout;
 mod dock;
 mod draw;
 mod drop_target;
@@ -50,11 +52,15 @@ mod tray_receiver;
 mod updates;
 mod weather;
 mod workspace;
+mod windows_profile;
 mod winss;
 mod winss_host;
+mod win_key_logic;
+mod win_key_helper;
 use draw::*;
 use serde::{Deserialize, Serialize};
 use std::result::Result::Ok;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::BTreeMap, mem::zeroed, path::PathBuf, ptr::*, time::Instant};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
@@ -73,9 +79,13 @@ const RUNNING_CHECK: u32 = WM_APP + 16;
 const ACTIVATION_CHECK: u32 = WM_APP + 14;
 const WORKSPACE_CHECK: u32 = WM_APP + 10;
 const APP_ICON_RESOURCE: usize = 101;
+const SETTINGS_SCROLL_RENDER: u32 = WM_APP + 79;
 static mut APP: *mut App = null_mut();
 static mut CONTROLLER_WINDOW: HWND = null_mut();
 static mut BUSY: bool = true;
+// Low-level key events can arrive while a COM call is running a nested message
+// pump. Remember the parity of those toggles rather than dropping them in BUSY.
+static DEFERRED_WIN_START: AtomicBool = AtomicBool::new(false);
 struct DispatchGuard;
 impl Drop for DispatchGuard {
     fn drop(&mut self) {
@@ -175,6 +185,18 @@ struct Config {
     mixer_frosted: bool,
     #[serde(default)]
     settings_frosted: bool,
+    #[serde(default = "settings::default_wallpaper_choice")]
+    settings_wallpaper: u8,
+    #[serde(default)]
+    settings_wallpaper_custom: Option<String>,
+    // Older versions only changed the Settings window. Do not show a Windows
+    // desktop wallpaper as selected until the user actually applies one.
+    #[serde(default)]
+    settings_wallpaper_applied: bool,
+    // The old gallery used tiny screenshot crops. Do not show an old selection
+    // as applied to a new GNOME preset when upgrading an existing config.
+    #[serde(default)]
+    settings_wallpaper_gallery_version: u8,
     transparency: u8,
     dock_transparency: u8,
     #[serde(default)]
@@ -257,6 +279,10 @@ impl Default for Config {
             tray_frosted: true,
             mixer_frosted: true,
             settings_frosted: true,
+            settings_wallpaper: settings::default_wallpaper_choice(),
+            settings_wallpaper_custom: None,
+            settings_wallpaper_applied: false,
+            settings_wallpaper_gallery_version: 1,
             transparency: 33,
             dock_transparency: 30,
             start_transparency: Some(30),
@@ -293,9 +319,7 @@ impl Config {
     }
 
     fn path() -> PathBuf {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
-            .join("KenarAlpha")
-            .join("settings.json")
+        dock_data_dir().join("settings.json")
     }
     fn load() -> Self {
         Self::load_profile(Self::path())
@@ -503,6 +527,15 @@ struct App {
     settings_reveal: reveal::Reveal,
     settings_open: bool,
     settings_frame: std::cell::RefCell<Option<Canvas>>,
+    settings_backdrop: std::cell::RefCell<Option<settings::SettingsBackdropCache>>,
+    settings_hover_targets: std::cell::RefCell<Vec<(usize, (f32, f32, f32, f32))>>,
+    display_cache: settings::DisplayCache,
+    display_pending: Option<display_settings::PendingChange>,
+    display_status: String,
+    display_probe_due: Instant,
+    display_overlays: Vec<HWND>,
+    display_overlay_font: HFONT,
+    display_overlays_until: Option<Instant>,
     clock: String,
     status: status::Status,
     last_clock_tick: Option<(u16, u16, u16, u16)>,
@@ -529,6 +562,7 @@ struct App {
     settings_nav: settings::Navigation,
     updater: updates::Updater,
     widgets: taskbar_widgets::Widgets,
+    maximized: running::MaximizedState,
     app_scroll: usize,
     last_second: u64,
     installer_appearance: Option<installer_appearance::Preview>,
@@ -537,7 +571,8 @@ struct App {
     workspace: workspace::Workspace,
     frost: frost::Frost,
     dock_press: Option<dock::Press>,
-    win_start_hook: HHOOK,
+    win_start_hook: Option<start_key::HookThread>,
+    win_helper: Option<start_key::HelperLink>,
     pressed_control: Option<ControlPress>,
     shelf: file_shelf::Shelf,
 }
@@ -586,7 +621,7 @@ unsafe fn window(title: &str, layered: bool, activate: bool) -> HWND {
         });
     CreateWindowExW(
         ex,
-        wide("KenarAlphaWindow").as_ptr(),
+        wide("UmayDockWindow").as_ptr(),
         wide(title).as_ptr(),
         WS_POPUP,
         0,
@@ -856,12 +891,12 @@ impl App {
             let r = s.monitor.rect;
             self.settings_scale = self
                 .settings_scale
-                .min((r.right - r.left - 32) as f32 / 780.)
-                .min((r.bottom - r.top - 48) as f32 / 660.)
+                .min((r.right - r.left - 32) as f32 / settings::ADWAITA_W)
+                .min((r.bottom - r.top - 48) as f32 / settings::ADWAITA_H)
                 .max(0.5);
             self.settings_pos = POINT {
-                x: r.left + (r.right - r.left - (780. * self.settings_scale) as i32) / 2,
-                y: r.top + (r.bottom - r.top - (660. * self.settings_scale) as i32) / 2,
+                x: r.left + (r.right - r.left - (settings::ADWAITA_W * self.settings_scale) as i32) / 2,
+                y: r.top + (r.bottom - r.top - (settings::ADWAITA_H * self.settings_scale) as i32) / 2,
             };
         }
         self.settings_open = true;
@@ -1206,10 +1241,7 @@ impl App {
         self.palette.stop();
         self.screenshot.stop();
         self.stop_tray_receiver();
-        if !self.win_start_hook.is_null() {
-            UnhookWindowsHookEx(self.win_start_hook);
-            self.win_start_hook = null_mut();
-        }
+        self.win_start_hook = None;
         self.widgets.detach();
         self.preview.hide();
         restore_taskbars(&self.hidden_taskbars);
@@ -1246,6 +1278,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         PostQuitMessage(0);
         return 0;
     }
+    if msg == start_key::OPEN_START && hwnd == CONTROLLER_WINDOW && BUSY && !APP.is_null() {
+        DEFERRED_WIN_START.fetch_xor(true, Ordering::Relaxed);
+        return 0;
+    }
     if APP.is_null() || BUSY {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -1279,7 +1315,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     app.animate();
                 } else {
                     app.tick(false);
+                    if DEFERRED_WIN_START.swap(false, Ordering::Relaxed) {
+                        app.open_start_with_key();
+                    }
                     app.update_tick();
+                    app.poll_display_preview();
                     app.pulse_panel_caret();
                     app.expire_control_press();
                     app.palette.poll();
@@ -1319,8 +1359,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             app.preview_check();
             0
         }
+        SETTINGS_SCROLL_RENDER if hwnd == app.settings => {
+            app.settings_adwaita_flush_scroll();
+            0
+        }
         WM_MOUSEWHEEL => {
-            if hwnd == app.settings && app.settings_search_scroll(((wp >> 16) as i16) < 0) {
+            if hwnd == app.settings && app.settings_adwaita_wheel((wp >> 16) as i16) {
                 return 0;
             }
             if hwnd == app.panel.hwnd {
@@ -1407,7 +1451,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DISPLAYCHANGE => {
             if hwnd == app.controller {
-                app.setup_surfaces();
+                app.sync_display_surfaces();
+                if app.page == 0 {app.refresh_display_cache();}
                 if IsWindowVisible(app.settings) != 0 {
                     app.show_settings();
                 }
@@ -1420,6 +1465,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         start_key::OPEN_START if hwnd == app.controller => {
             app.open_start_with_key();
+            0
+        }
+        start_key::LAUNCH_HELPER if hwnd == app.controller => {
+            app.launch_win_helper(wp == 1);
             0
         }
 
@@ -1504,9 +1553,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 app.panel_move(x, y);
                 app.mixer_move(x);
             }
-            if hwnd == app.settings && app.slider != 0 {
+            if hwnd == app.settings {
                 let x = (lp as u32 & 0xffff) as i16 as f32 / app.settings_scale;
-                app.slide(x);
+                let y = ((lp as u32 >> 16) & 0xffff) as i16 as f32 / app.settings_scale;
+                if app.move_display_drag(x,y) {
+                    return 0;
+                } else if app.slider != 0 {
+                    app.slide(x);
+                } else {
+                    app.settings_adwaita_hover(x, y);
+                }
             }
             0
         }
@@ -1523,6 +1579,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_LBUTTONUP => {
+            if hwnd == app.settings && app.end_display_drag(
+                (lp as i16 as f32)/app.settings_scale,
+                ((lp >> 16) as i16 as f32)/app.settings_scale) {
+                return 0;
+            }
             if app.drag_note_selection(hwnd, lp as i16 as f32, (lp >> 16) as i16 as f32, true) {
                 return 0;
             }
@@ -1583,6 +1644,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
+        WM_CAPTURECHANGED if hwnd == app.settings => {
+            app.cancel_display_drag();
+            if app.slider != 0 {
+                app.slider = 0;
+                app.config.save();
+                app.draw_settings();
+            }
+            0
+        }
         WM_CAPTURECHANGED if hwnd == app.panel.hwnd => {
             app.cancel_tray_drag();
             app.cancel_start_drag();
@@ -1608,6 +1678,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_KEYDOWN => {
+            if hwnd == app.settings && app.display_pending.is_some() {
+                if wp == VK_RETURN as usize {
+                    app.confirm_display_change(true);
+                } else if wp == VK_ESCAPE as usize {
+                    app.confirm_display_change(false);
+                }
+                // Keep shortcuts/search from getting behind the confirmation.
+                return 0;
+            }
+            if hwnd == app.settings && app.settings_display_editor_key(wp as u16) {
+                return 0;
+            }
             if hwnd == app.panel.hwnd
                 && wp == VK_RETURN as usize
                 && matches!(app.panel.open, Some((_, panels::Kind::PipNotice)))
@@ -1723,11 +1805,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+fn dock_data_dir() -> PathBuf {
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
+    let current = local.join("UmayDock");
+    // Preserve existing preferences and companion data on upgrade.
+    if !current.exists() {
+        let legacy = local.join("KenarAlpha");
+        if legacy.is_dir() && std::fs::rename(&legacy, &current).is_err() && !current.exists() {
+            return legacy;
+        }
+    }
+    current
+}
 unsafe fn find_dock_controller() -> HWND {
-    let class = wide("KenarAlphaWindow");
+    let class = wide("UmayDockWindow");
     let current = FindWindowW(class.as_ptr(), wide("Umay Dock Controller").as_ptr());
     if current.is_null() {
-        FindWindowW(class.as_ptr(), wide("Kenar Alpha Controller").as_ptr())
+        FindWindowW(wide("KenarAlphaWindow").as_ptr(), wide("Umay Dock Controller").as_ptr())
     } else {
         current
     }
@@ -1799,6 +1893,17 @@ fn main() {
             }
             return;
         }
+        // The one-file elevated Win helper: this mode is reached only after
+        // an explicit Windows UAC approval of this very same executable.
+        // It exits without touching the normal Dock single-instance mutex.
+        if args.get(1).is_some_and(|s| s == "--win-key-helper") {
+            if let Some(pid) = args.get(2).and_then(|s| s.parse::<u32>().ok()) {
+                if pid != 0 {
+                    win_key_helper::run(pid);
+                }
+            }
+            return;
+        }
         if args.get(1).is_some_and(|s| s == "--render-check") {
             diagnostics::run(
                 args.get(2)
@@ -1808,9 +1913,10 @@ fn main() {
             return;
         }
         let startup = args.iter().any(|arg| arg == "--startup");
-        let background = startup || args.iter().any(|arg| arg == "--background");
-        let mutex = CreateMutexW(null(), 0, wide("Local\\KenarAlpha.SingleInstance").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        let preview = args.iter().any(|arg| arg == "--installer-preview");
+        let background = startup || preview || args.iter().any(|arg| arg == "--background");
+        let mutex = CreateMutexW(null(), 0, wide("Local\\UmayDock.SingleInstance").as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS || !find_dock_controller().is_null() {
             let h = find_dock_controller();
             if !background && !h.is_null() {
                 PostMessageW(h, WM_HOTKEY, 1, 0);
@@ -1818,17 +1924,20 @@ fn main() {
             return;
         }
         let mut config = Config::load();
-        if startup && !config.autostart {
+        if startup && !preview && !config.autostart {
             return;
         }
-        let installer_appearance = if args.iter().any(|arg| arg == "--installer-preview") {
-            installer_appearance::Preview::start(&mut config)
+        let installer_appearance = if preview {
+            let Some(appearance) = installer_appearance::Preview::start(&mut config) else {
+                return;
+            };
+            Some(appearance)
         } else {
             None
         };
         updates::run(config.auto_update);
         let updater = updates::Updater::new();
-        if config.autostart && !startup {
+        if config.autostart && !startup && !preview {
             autostart::set(true);
         }
         workspace::recover_stale();
@@ -1853,7 +1962,7 @@ fn main() {
             GetSystemMetrics(SM_CYSMICON),
             LR_SHARED,
         );
-        let class = wide("KenarAlphaWindow");
+        let class = wide("UmayDockWindow");
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
         let controller = window("Umay Dock Controller", false, false);
@@ -1882,7 +1991,7 @@ fn main() {
                 false,
                 false,
             )),
-            logo: Artwork::icon(include_bytes!("../assets/kenar-logo.png")),
+            logo: Artwork::icon(include_bytes!("../assets/umay-dock-logo.png")),
             surfaces: Vec::new(),
             pins,
             running: running::State::default(),
@@ -1893,6 +2002,15 @@ fn main() {
             settings_reveal: reveal::Reveal::default(),
             settings_open: false,
             settings_frame: std::cell::RefCell::default(),
+            settings_backdrop: std::cell::RefCell::default(),
+            settings_hover_targets: std::cell::RefCell::default(),
+            display_cache: settings::DisplayCache::default(),
+            display_pending: None,
+            display_status: String::new(),
+            display_probe_due: Instant::now()+std::time::Duration::from_secs(4),
+            display_overlays: Vec::new(),
+            display_overlay_font: null_mut(),
+            display_overlays_until: None,
             clock: String::new(),
             status: status::Status::read(),
             last_clock_tick: None,
@@ -1919,6 +2037,7 @@ fn main() {
             settings_nav: settings::Navigation::default(),
             updater,
             widgets: taskbar_widgets::Widgets::default(),
+            maximized: running::MaximizedState::default(),
             app_scroll: 0,
             last_second: 0,
             installer_appearance,
@@ -1927,7 +2046,8 @@ fn main() {
             workspace: workspace::Workspace::capture(),
             frost: frost::Frost::default(),
             dock_press: None,
-            win_start_hook: null_mut(),
+            win_start_hook: None,
+            win_helper: start_key::HelperLink::new(GetCurrentProcessId()),
             pressed_control: None,
             shelf: file_shelf::Shelf::new(controller),
         });
@@ -1999,6 +2119,17 @@ fn main() {
             app.show_settings();
         }
         BUSY = false;
+        if let Some(preview) = &app.installer_appearance {
+            preview.mark_ready();
+        }
+        let approval = preview && args.iter().any(|arg| arg == "--installer-win-key-approval");
+        if approval {
+            PostMessageW(controller, start_key::LAUNCH_HELPER, 1, 0);
+        } else if !background && app.config.win_start && app.win_helper.is_some() {
+            // Post to the normal message pump after initialisation rather than
+            // requesting UAC while the Dock's windows are still being built.
+            PostMessageW(controller, start_key::LAUNCH_HELPER, 0, 0);
+        }
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
@@ -2030,6 +2161,7 @@ fn main() {
         APP = null_mut();
         CONTROLLER_WINDOW = null_mut();
         drop(app);
+        settings::release_gnome_settings_artwork();
         GdiplusShutdown(token);
         if ole_initialized {
             windows::Win32::System::Ole::OleUninitialize();

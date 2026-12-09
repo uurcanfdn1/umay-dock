@@ -66,6 +66,74 @@ pub fn system() -> Palette {
         }
     }
 }
+
+/// Set Windows' app and system light/dark preference for the current account.
+/// This is only called after the user explicitly chooses Light/Dark in Umay;
+/// startup and WM_SETTINGCHANGE never write Windows preferences.
+pub fn set_windows_color_mode(light: bool) -> Result<(), String> {
+    unsafe {
+        let mut key = null_mut();
+        let status = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize").as_ptr(),
+            0,
+            null(),
+            0,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            null(),
+            &mut key,
+            null_mut(),
+        );
+        if status != ERROR_SUCCESS {
+            return Err(format!("Windows kişiselleştirme ayarları açılamadı ({}).", status));
+        }
+
+        let names = [wide("AppsUseLightTheme"), wide("SystemUsesLightTheme")];
+        let read_original = |name: &[u16]| -> Option<u32> {
+            let mut value = 0u32;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if RegGetValueW(key, null(), name.as_ptr(), RRF_RT_REG_DWORD,
+                null_mut(), (&mut value as *mut u32).cast(), &mut size) == ERROR_SUCCESS {
+                Some(value)
+            } else { None }
+        };
+        let originals = [read_original(&names[0]), read_original(&names[1])];
+        let chosen: u32 = u32::from(light);
+        let write = |name: &[u16], value: u32| -> u32 {
+            RegSetValueExW(key, name.as_ptr(), 0, REG_DWORD,
+                (&value as *const u32).cast(), std::mem::size_of::<u32>() as u32)
+        };
+        let first = write(&names[0], chosen);
+        let second = if first == ERROR_SUCCESS { write(&names[1], chosen) } else { first };
+        if second != ERROR_SUCCESS {
+            // A partially applied theme should not leave Windows in mixed mode.
+            if first == ERROR_SUCCESS {
+                if let Some(original) = originals[0] {
+                    let _ = write(&names[0], original);
+                } else {
+                    let _ = RegDeleteValueW(key, names[0].as_ptr());
+                }
+            }
+            RegCloseKey(key);
+            return Err(format!("Windows tema tercihi kaydedilemedi ({}).", second));
+        }
+        RegCloseKey(key);
+
+        // Inform Explorer and other apps. A bounded timeout prevents a
+        // nonresponsive window from freezing the Umay settings interface.
+        let notice = wide("ImmersiveColorSet");
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            notice.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            1000,
+            null_mut(),
+        );
+        Ok(())
+    }
+}
 pub fn normalize_accent(c: u32) -> u32 {
     let max = [(c >> 16) & 255, (c >> 8) & 255, c & 255]
         .into_iter()

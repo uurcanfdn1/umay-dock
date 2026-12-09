@@ -1,0 +1,20 @@
+Umay Dock - GNOME 48 light/dark desktop backgrounds
+
+Original art: GNOME Backgrounds project and the respective wallpaper authors.
+Source: https://github.com/GNOME/gnome-backgrounds/tree/48.0/backgrounds
+License: Creative Commons Attribution-ShareAlike 3.0 United States (CC BY-SA 3.0 US)
+License URL: https://creativecommons.org/licenses/by-sa/3.0/us/
+Project COPYING: https://github.com/GNOME/gnome-backgrounds/blob/48.0/COPYING
+Per-image original authorship/credit: metadata in the original upstream images and SVGs.
+
+Bundled choices (source files):
+Adwaita light/dark: adwaita-l.jpg and adwaita-d.jpg
+Blobs light/dark: blobs-l.svg and blobs-d.svg
+Morphogenesis light/dark: morphogenesis-l.svg and morphogenesis-d.svg
+
+Modification notice: Umay Dock crops the square images to a 16:9 frame,
+renders the source SVGs to raster pixels, and recompresses them as 2560x1440
+JPEGs for Windows desktop wallpaper use, plus smaller gallery thumbnails.
+These adapted images remain under the original CC BY-SA 3.0 license.
+
+GNOME and its artists are not affiliated with or endorsing Umay Dock.

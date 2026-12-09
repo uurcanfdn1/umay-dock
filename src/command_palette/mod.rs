@@ -307,7 +307,7 @@ mod actions {
 #[cfg(windows)]
 mod settings {
     use serde::{Deserialize, Serialize};
-    use std::{fs, path::PathBuf};
+    use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
 
     #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
     pub struct Quicklink {
@@ -502,49 +502,71 @@ mod settings {
     }
 
     impl Config {
-        pub fn path() -> PathBuf {
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
-                .join("KenarAlpha")
-                .join("command-palette.json")
+        pub fn path() -> Result<PathBuf, String> {
+            let root = std::env::var_os("APPDATA")
+                .filter(|value| !value.is_empty())
+                .or_else(|| std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()))
+                .ok_or("Windows kullanıcı ayar klasörü bulunamadı.")?;
+            Ok(Self::path_in(Path::new(&root)))
         }
+
+        fn path_in(root: &Path) -> PathBuf {
+            root.join("Umay").join("HizliKomutPaleti").join("config.json")
+        }
+
+        pub(crate) fn legacy_path() -> PathBuf {
+            crate::dock_data_dir().join("command-palette.json")
+        }
+
         pub fn load() -> Self {
-            let path = Self::path();
-            // Eski bağımsız paletin ayarlarını ilk açılışta kaybetmeden içeri al.
-            let data = fs::read(&path).ok().or_else(|| {
-                let current = std::env::current_exe().ok()?;
-                current.parent()?.ancestors().take(6).find_map(|directory| {
-                    [
-                        directory.join("config.json"),
-                        directory.join("Hızlı Komut Paleti").join("config.json"),
-                    ]
-                    .iter()
-                    .find_map(|candidate| fs::read(candidate).ok())
-                })
-            });
-            let imported = !path.exists() && data.is_some();
-            let needs_migration = data
-                .as_ref()
-                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+            Self::path()
+                .map(|path| Self::load_from_paths(&path, &Self::legacy_path()))
+                .unwrap_or_default()
+        }
+
+        fn load_from_paths(path: &Path, legacy: &Path) -> Self {
+            // Yeni config varsa asla eski EXE yanındaki dosyayla ezme.
+            let (data, from_legacy) = match fs::read(path) {
+                Ok(data) => (data, false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match fs::read(legacy) {
+                        Ok(data) => (data, true),
+                        Err(_) => return Self::default(),
+                    }
+                }
+                Err(_) => return Self::default(),
+            };
+            let needs_migration = serde_json::from_slice::<serde_json::Value>(&data)
+                .ok()
                 .is_some_and(|value| value.get("quicklinks").is_none());
-            let mut config = data
-                .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-                .unwrap_or_default();
+            // Bozuk JSON'u sessizce yeni ayar dosyası olarak yazma.
+            let Ok(mut config) = serde_json::from_slice::<Self>(&data) else {
+                return Self::default();
+            };
             config.width = config.width.clamp(500.0, 850.0);
             config.vertical_position = config.vertical_position.clamp(0.0, 1.0);
             config.font_scale = config.font_scale.clamp(0.85, 1.2);
             config.dimming = config.dimming.clamp(0.0, 0.9);
-            if needs_migration || imported {
-                let _ = config.save();
+            if from_legacy || needs_migration {
+                // Eski dosya yedek olarak kalır; taşıma hatasında içerik
+                // yine de bu oturumda kullanılır.
+                let _ = config.save_to(path);
             }
             config
         }
         pub fn save(&self) -> Result<(), String> {
+            self.save_to(&Self::path()?)
+        }
+
+        fn save_to(&self, path: &Path) -> Result<(), String> {
             let content = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-            let path = Self::path();
-            if let Some(directory) = path.parent() {
-                fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-            }
-            fs::write(path, content).map_err(|e| e.to_string())
+            let parent = path.parent().ok_or("Ayar klasörü bulunamadı.")?;
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+            temporary.write_all(&content).map_err(|e| e.to_string())?;
+            temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+            temporary.persist(path).map_err(|e| e.error.to_string())?;
+            Ok(())
         }
         pub fn preset(&mut self, p: &Preset) {
             self.theme = p.name.to_owned();
@@ -2695,7 +2717,7 @@ mod launcher {
 
     pub fn run() -> eframe::Result {
         let config = Config::load();
-        if !Config::path().exists() {
+        if Config::path().is_ok_and(|path| !path.exists()) && !Config::legacy_path().exists() {
             let _ = config.save();
         }
         let manager = GlobalHotKeyManager::new().expect("Global hotkey manager oluşturulamadı");

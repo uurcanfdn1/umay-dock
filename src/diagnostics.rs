@@ -49,7 +49,7 @@ pub unsafe fn run(dir: PathBuf) {
         palette: palette_host::PaletteHost::disabled(),
         screenshot: winss_host::WinSsHost::disabled(),
         preview: previews::Preview::new(null_mut()),
-        logo: Artwork::icon(include_bytes!("../assets/kenar-logo.png")),
+        logo: Artwork::icon(include_bytes!("../assets/umay-dock-logo.png")),
         surfaces: vec![Surface {
             monitor: Monitor {
                 id: "preview".into(),
@@ -104,6 +104,15 @@ pub unsafe fn run(dir: PathBuf) {
         settings_reveal: reveal::Reveal::default(),
         settings_open: false,
         settings_frame: std::cell::RefCell::default(),
+        settings_backdrop: std::cell::RefCell::default(),
+        settings_hover_targets: std::cell::RefCell::default(),
+        display_cache: settings::DisplayCache::default(),
+        display_pending: None,
+        display_status: String::new(),
+        display_probe_due: Instant::now()+std::time::Duration::from_secs(4),
+        display_overlays: Vec::new(),
+        display_overlay_font: null_mut(),
+        display_overlays_until: None,
         clock: "25 Kasım · 12:34".into(),
         status: status::Status::read(),
         last_clock_tick: None,
@@ -131,10 +140,12 @@ pub unsafe fn run(dir: PathBuf) {
         updater: updates::Updater::default(),
         frost: frost::Frost::default(),
         dock_press: None,
-        win_start_hook: null_mut(),
+        win_start_hook: None,
+        win_helper: None,
         pressed_control: None,
         shelf: file_shelf::Shelf::default(),
         widgets: taskbar_widgets::Widgets::default(),
+        maximized: running::MaximizedState::default(),
         app_scroll: 0,
         last_second: 0,
         installer_appearance: None,
@@ -168,6 +179,10 @@ pub unsafe fn run(dir: PathBuf) {
         app.page = page;
         app.draw_settings();
     }
+    let layout_preview=dir.join("expanded-layout");
+    let _=std::fs::create_dir_all(&layout_preview);
+    app.render_display_editor_preview(&layout_preview);
+    app.render_display_confirmation_preview(&dir.join("settings-display-confirmation.png"));
     // Render optional styles from a clone; never write them to the user's settings.
     let saved_config = app.config.clone();
     let examples = dir.join("examples");
@@ -237,5 +252,6 @@ pub unsafe fn run(dir: PathBuf) {
         }
     }
     drop(app);
+    settings::release_gnome_settings_artwork();
     GdiplusShutdown(token);
 }
